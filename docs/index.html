@@ -3,20 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenCap-style two-camera reconstruction</title>
+<title>Y-Bot on a Concept2 RowErg</title>
 <style>
   body { margin: 0; overflow: hidden; background: #20242b; }
+  #gaits button { padding: 8px 12px; }
+  #menu { position: fixed; top: 56px; right: 12px; z-index: 4; min-width: 170px; padding: 8px; border-radius: 8px; background: #22262e; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+  #menu[hidden] { display: none; }
+  #menu h2 { margin: 4px 8px 8px; color: #a0aec0; font: 600 12px system-ui, sans-serif; text-transform: uppercase; }
+  #menu button { display: block; width: 100%; text-align: left; border: 0; border-radius: 6px; background: none; color: #fff; }
+  #menu button.on { background: #3a4150; font-weight: 600; }
   #gaits { position: fixed; top: 12px; right: 12px; }
   .view { position: fixed; bottom: 0; height: 45%; width: 50%; box-sizing: border-box; border: 1px solid #555; padding: 6px 10px; color: #fff; font: 14px system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
-  select { padding: 7px; font-size: 15px; }
-  #gaits { text-align: right; left: 8px; }
-  button { padding: 8px 12px; font-size: 15px; cursor: pointer; }
+  button { padding: 8px 20px; font-size: 15px; cursor: pointer; }
   .guide { position: fixed; pointer-events: none; z-index: 1; opacity: 0.5;
     background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%3E%3Cline%20x1%3D%2233.33%25%22%20y1%3D%220%22%20x2%3D%2233.33%25%22%20y2%3D%22100%25%22%20stroke%3D%22%23fff%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Cline%20x1%3D%2266.67%25%22%20y1%3D%220%22%20x2%3D%2266.67%25%22%20y2%3D%22100%25%22%20stroke%3D%22%23fff%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Cline%20x1%3D%220%22%20y1%3D%2233.33%25%22%20x2%3D%22100%25%22%20y2%3D%2233.33%25%22%20stroke%3D%22%23fff%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Cline%20x1%3D%220%22%20y1%3D%2266.67%25%22%20x2%3D%22100%25%22%20y2%3D%2266.67%25%22%20stroke%3D%22%23fff%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Cline%20x1%3D%2250%25%22%20y1%3D%220%22%20x2%3D%2250%25%22%20y2%3D%22100%25%22%20stroke%3D%22%23ffd60a%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Cline%20x1%3D%220%22%20y1%3D%2250%25%22%20x2%3D%22100%25%22%20y2%3D%2250%25%22%20stroke%3D%22%23ffd60a%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Crect%20width%3D%22100%25%22%20height%3D%22100%25%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221%22/%3E%3C/svg%3E"); }
-  #report { position: fixed; bottom: calc(45% + 8px); left: 12px; color: #fff; font: 12px ui-monospace, Menlo, monospace; white-space: pre; background: #0009; padding: 6px 8px; pointer-events: none; }
+  #speed { position: fixed; bottom: calc(45% + 8px); left: 12px; color: #fff; font: 14px system-ui, sans-serif; pointer-events: none; }
   .pose { position: fixed; pointer-events: none; z-index: 1; }
   .angles { margin-top: 6px; white-space: pre; font-size: 12px; }
-  #status { position: fixed; top: 58px; left: 12px; right: 12px; color: #fff; font: 14px system-ui, sans-serif; pointer-events: none; }
+  #diagram { position: fixed; inset: 56px 8px auto 8px; margin: auto; max-width: 720px; z-index: 3; display: none; }
+  #live { position: fixed; top: 58px; left: 12px; color: #fff; font: 12px ui-monospace, monospace; white-space: pre; pointer-events: none; background: rgba(0,0,0,.45); padding: 6px 8px; }
+  #status { pointer-events: none; position: fixed; top: 160px; left: 12px; color: #fff; font: 14px system-ui, sans-serif; }
 </style>
 <script type="importmap">
 {
@@ -28,18 +34,22 @@
 </script>
 </head>
 <body>
-<div id="gaits"><button data-gait="walk">Walk</button> <button data-gait="run">Run</button> <select id="ncam" aria-label="Number of cameras"><option value="2">2 cameras</option><option value="3">3 cameras</option><option value="4">4 cameras</option></select> <button id="record" disabled>Record trial</button></div>
-<div class="view">A · +45°<div class="angles"></div></div>
-<div class="view">B · −45°<div class="angles"></div></div>
-<div class="view">C · +135°<div class="angles"></div></div>
-<div class="view">D · −135°<div class="angles"></div></div>
+<div id="gaits"><button id="show">Diagram</button> <button id="burger" aria-label="Menu" aria-expanded="false" aria-controls="menu">&#9776;</button></div>
+<nav id="menu" hidden>
+  <h2>Rowing</h2>
+  <button data-spm="20">20 spm</button>
+  <button data-spm="28" class="on">28 spm</button>
+  <button data-spm="34">34 spm</button>
+  <h2>Detection</h2>
+  <button id="detect" aria-pressed="false">Pose detection: off</button>
+</nav>
+<div id="live"></div>
+<div id="diagram"></div>
+<div class="view" style="left: 0">Side 90°<div class="angles">MediaPipe: loading...</div></div>
+<div class="view" style="left: 50%">Front 45°<div class="angles">MediaPipe: loading...</div></div>
 <div class="guide"></div>
 <div class="guide"></div>
-<div class="guide"></div>
-<div class="guide"></div>
-<div id="report">Loading...</div>
-<canvas class="pose"></canvas>
-<canvas class="pose"></canvas>
+<div id="speed">Processing: loading...</div>
 <canvas class="pose"></canvas>
 <canvas class="pose"></canvas>
 <div id="status">Loading...</div>
@@ -60,11 +70,11 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x20242b);
 
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 100);
-camera.position.set(3.2, 2.4, 4.2);
+camera.position.set(3.0, 1.7, 1.6);
 camera.layers.enable(1); // camera markers show only in the main view
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0.9, 0);
+controls.target.set(0, 0.55, 0);
 controls.enableDamping = true;
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2));
@@ -76,12 +86,11 @@ scene.add(sun);
 const ASPECT = 9 / 16;
 const VFOV = 2 * Math.atan(34.62 / 2 / 24) * 180 / Math.PI;  // long side is vertical: about 72 degrees
 
-// Two tripod cameras at +45 and -45 degrees from the front, as in OpenCap's validation setup
-const R45 = 1.9 * Math.SQRT1_2;
-const fixed = [[R45, 0.85, R45], [-R45, 0.85, R45], [R45, 0.85, -R45], [-R45, 0.85, -R45]].map(position => {
+// Fixed cameras: in front of the mannequin and at 90 degrees
+const fixed = [[2.3, 0.9, -0.15], [1.75, 1.3, 1.6]].map(position => {
   const cam = new THREE.PerspectiveCamera(VFOV, ASPECT, 0.1, 100);
   cam.position.set(...position);
-  cam.lookAt(0, 0.85, 0);
+  cam.lookAt(0, 0.62, -0.15);
 
   // Small marker showing where the camera is
   const marker = new THREE.PerspectiveCamera(VFOV, ASPECT, 0.15, 0.45);
@@ -91,7 +100,6 @@ const fixed = [[R45, 0.85, R45], [-R45, 0.85, R45], [R45, 0.85, -R45], [-R45, 0.
   const helper = new THREE.CameraHelper(marker);
   helper.layers.set(1);
   scene.add(helper);
-  cam.userData.helper = helper;
   return cam;
 });
 
@@ -131,34 +139,135 @@ floor.rotation.x = -Math.PI / 2;
 scene.add(floor);
 
 // Axis arrows, 1 m long: X red, Y green, Z blue (forward)
-const arrows = [];
 for (const [direction, color] of [[[1, 0, 0], 0xff4444], [[0, 1, 0], 0x44dd44], [[0, 0, 1], 0x4488ff]]) {
-  const arrow = new THREE.ArrowHelper(new THREE.Vector3(...direction), new THREE.Vector3(0, 0.005, 0), 1, color, 0.15, 0.08);
+  const arrow = new THREE.ArrowHelper(new THREE.Vector3(...direction), new THREE.Vector3(-0.8, 0.005, -1.0), 0.4, color, 0.08, 0.04);
   scene.add(arrow);
-  arrows.push(arrow);
 }
 
-// ---- OpenCV.js and MediaPipe ----
-const CV_WIDTH = 720, CV_HEIGHT = 1280, FPS = 60;  // OpenCap's video format
-const TRIAL = 150;                                 // frames per trial (2.5 s)
 
+// ---- Concept2 RowErg (1 unit = 1 m). +Z = flywheel end ----
+// Published: length 2.44, width 0.61, seat height 0.36 (standard legs), monorail 1.37.
+// Everything else (flywheel size, footplate angle, handle width...) is an estimate.
+const RAIL = { from: -1.22, to: 0.15 };
+const SEAT_TOP = 0.36, HIP_Y = SEAT_TOP + 0.10;
+const BALL = { y: 0.27, z: 0.40 }, PLATE = 45;   // ball of the foot, footplate angle (deg)
+const OUTLET = new THREE.Vector3(0, 0.53, 0.68); // where the chain leaves the flywheel case
+
+const mat = (color, roughness = 0.5, metalness = 0.2) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+const BLACK = mat(0x15161a), ALU = mat(0xc9ccd1, 0.3, 0.8), GREY = mat(0x50545b), STEEL = mat(0x9aa0a8, 0.25, 0.9);
+const rowerGroup = new THREE.Group();
+scene.add(rowerGroup);
+
+function mesh(geometry, material, x, y, z, parent = rowerGroup) {
+  const m = new THREE.Mesh(geometry, material);
+  m.position.set(x, y, z);
+  parent.add(m);
+  return m;
+}
+const box = (w, h, d, material, x, y, z, parent) => mesh(new THREE.BoxGeometry(w, h, d), material, x, y, z, parent);
+const cylinder = (r, h, material, x, y, z, parent) => mesh(new THREE.CylinderGeometry(r, r, h, 24), material, x, y, z, parent);
+function tube(a, b, radius, material) {
+  const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b), d = to.clone().sub(from);
+  const m = cylinder(radius, d.length(), material, 0, 0, 0);
+  m.position.copy(from).addScaledVector(d, 0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+  return m;
+}
+const railLength = RAIL.to - RAIL.from, railZ = (RAIL.to + RAIL.from) / 2;
+box(0.055, 0.085, railLength, ALU, 0, 0.245, railZ);          // aluminium monorail
+box(0.075, 0.012, railLength, STEEL, 0, 0.293, railZ);        // stainless track
+box(0.07, 0.10, 0.03, BLACK, 0, 0.25, RAIL.from);             // end cap
+tube([0, 0.22, -1.14], [0, 0.04, -1.17], 0.028, BLACK);       // rear leg
+box(0.44, 0.04, 0.09, BLACK, 0, 0.02, -1.17);
+tube([0, 0.26, 0.12], [0, 0.20, 0.72], 0.04, BLACK);          // front frame
+for (const x of [-0.07, 0.07]) {
+  tube([x, 0.20, 0.72], [x * 2, 0.05, 1.14], 0.026, ALU);     // front legs
+  tube([x, 0.18, 0.40], [x, 0.20, 0.75], 0.022, BLACK);
+}
+box(0.61, 0.045, 0.085, BLACK, 0, 0.035, 1.175);              // 61 cm front foot
+for (const x of [-0.27, 0.27]) cylinder(0.035, 0.035, GREY, x, 0.035, 1.175).rotation.z = Math.PI / 2;
+
+// Flywheel: case, mesh cage and fan
+const flywheel = new THREE.Group();
+flywheel.position.set(0, 0.40, 0.90);
+rowerGroup.add(flywheel);
+for (const x of [-0.09, 0.09]) {
+  mesh(new THREE.TorusGeometry(0.25, 0.022, 12, 48), BLACK, x, 0, 0, flywheel).rotation.y = Math.PI / 2;
+  for (const r of [0.07, 0.12, 0.17, 0.215]) mesh(new THREE.TorusGeometry(r, 0.004, 6, 40), GREY, x, 0, 0, flywheel).rotation.y = Math.PI / 2;
+  for (let i = 0; i < 6; i++) box(0.006, 0.47, 0.008, GREY, x, 0, 0, flywheel).rotation.x = i * Math.PI / 6;
+}
+mesh(new THREE.CylinderGeometry(0.262, 0.262, 0.18, 48, 1, true),
+  new THREE.MeshStandardMaterial({ color: 0x1d1f24, side: THREE.DoubleSide, transparent: true, opacity: 0.55 }), 0, 0, 0, flywheel).rotation.z = Math.PI / 2;
+const fan = new THREE.Group();
+flywheel.add(fan);
+for (let i = 0; i < 12; i++) {
+  const blade = new THREE.Group(); blade.rotation.x = i * Math.PI / 6; fan.add(blade);
+  box(0.12, 0.085, 0.012, STEEL, 0, 0.16, 0, blade);
+}
+cylinder(0.055, 0.22, STEEL, 0, 0, 0, flywheel).rotation.z = Math.PI / 2;
+box(0.03, 0.09, 0.05, GREY, 0.115, 0.14, 0.02, flywheel);     // damper lever
+box(0.14, 0.09, 0.14, BLACK, 0, 0.51, 0.72);                  // chain housing
+
+// Monitor arm and PM5
+tube([0, 0.62, 0.86], [0, 0.92, 0.80], 0.018, ALU);
+tube([0, 0.92, 0.80], [0, 1.02, 0.66], 0.018, ALU);
+const monitor = new THREE.Group();
+monitor.position.set(0, 1.04, 0.64); monitor.rotation.x = 0.45; rowerGroup.add(monitor);
+box(0.17, 0.20, 0.035, BLACK, 0, 0, 0, monitor);
+box(0.13, 0.10, 0.004, mat(0x9fb59a, 0.8, 0), 0, 0.03, -0.02, monitor);
+for (const x of [-0.04, 0, 0.04]) cylinder(0.011, 0.006, GREY, x, -0.065, -0.02, monitor).rotation.x = Math.PI / 2;
+
+// Footplates, tilted so the sole rests on them
+const slope = new THREE.Vector2(Math.cos(PLATE * Math.PI / 180), Math.sin(PLATE * Math.PI / 180)); // (z, y)
+for (const x of [-0.135, 0.135]) {
+  const plate = new THREE.Group();
+  plate.position.set(x, BALL.y - slope.y * 0.04, BALL.z - slope.x * 0.04);
+  plate.rotation.x = -PLATE * Math.PI / 180;
+  rowerGroup.add(plate);
+  box(0.13, 0.02, 0.32, BLACK, 0, -0.018, -0.02, plate);
+  box(0.135, 0.035, 0.02, GREY, 0, -0.002, -0.17, plate);     // heel cup
+  box(0.14, 0.008, 0.03, mat(0x222222, 0.9, 0), 0, 0.075, -0.02, plate); // strap
+}
+tube([-0.19, 0.17, 0.33], [0.19, 0.17, 0.33], 0.018, BLACK);
+
+// Seat
+const seat = new THREE.Group();
+rowerGroup.add(seat);
+const pad = mesh(new THREE.SphereGeometry(0.5, 32, 16), BLACK, 0, SEAT_TOP - 0.022, 0, seat);
+pad.scale.set(0.32, 0.044, 0.24);
+box(0.10, 0.03, 0.16, GREY, 0, SEAT_TOP - 0.045, 0, seat);
+for (const x of [-0.045, 0.045]) for (const z of [-0.07, 0.07]) {
+  cylinder(0.018, 0.02, GREY, x, 0.315, z, seat).rotation.z = Math.PI / 2;
+}
+
+// Handle and chain
+const handle = new THREE.Group();
+rowerGroup.add(handle);
+cylinder(0.016, 0.50, mat(0x8a5a2b, 0.7, 0), 0, 0, 0, handle).rotation.z = Math.PI / 2;
+for (const x of [-0.19, 0.19]) cylinder(0.019, 0.11, BLACK, x, 0, 0, handle).rotation.z = Math.PI / 2;
+box(0.05, 0.03, 0.04, STEEL, 0, 0, 0.02, handle);
+const chain = cylinder(0.007, 1, STEEL, 0, 0, 0);
+
+// ---- OpenCV.js input ----
+const CV_WIDTH = 540, CV_HEIGHT = 960;  // half of 1080 x 1920, to keep it fast
+
+// Off-screen renderer: full-resolution frames, independent of the screen layout
 const capture = new THREE.WebGLRenderer({ antialias: true });
 capture.setSize(CV_WIDTH, CV_HEIGHT, false);
 const gl = capture.getContext();
 
-// Stored intrinsics of the simulated iPhone (ideal pinhole, no lens distortion)
+// Intrinsics of the simulated camera (ideal pinhole, no distortion)
 const f = CV_HEIGHT / 2 / Math.tan(VFOV * Math.PI / 360);
 const K = [f, 0, CV_WIDTH / 2, 0, f, CV_HEIGHT / 2, 0, 0, 1];
 
-const report = document.getElementById('report');
-const recordButton = document.getElementById('record');
-const angleBoxes = document.querySelectorAll('.angles');
-
-let cv;
+let cv, frames;
 const script = document.createElement('script');
 script.src = 'https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js';
 script.onload = () => {
-  const ready = module => { cv = module; };
+  const ready = module => {
+    cv = module;
+    frames = fixed.map(() => new cv.Mat(CV_HEIGHT, CV_WIDTH, cv.CV_8UC4));  // RGBA
+  };
   if (window.cv instanceof Promise) window.cv.then(ready);
   else if (window.cv.Mat) ready(window.cv);
   else window.cv.onRuntimeInitialized = () => ready(window.cv);
@@ -166,455 +275,193 @@ script.onload = () => {
 script.onerror = () => { status.textContent = 'Could not load OpenCV.js'; };
 document.head.appendChild(script);
 
+// ---- MediaPipe pose detection, one model shared by both cameras ----
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
-// Embedded pose_landmarker_full.task: decoded once, then the base64 text is released
-const modelText = document.getElementById('pose-model');
-const MODEL = (() => {
-  const text = atob(modelText.textContent), bytes = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
-  modelText.textContent = '';
-  return bytes;
-})();
-let trackerPromise, clockMs = 0;
-
-async function createTracker() {  // called only once, see recordTrial
-  const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`);
-  const files = await FilesetResolver.forVisionTasks(`${MP}/wasm`);
-  const create = delegate => PoseLandmarker.createFromOptions(files, {
-    baseOptions: { modelAssetBuffer: MODEL.slice(), delegate }, runningMode: 'VIDEO', numPoses: 1
-  });
-  return create('GPU').catch(() => create('CPU'));
-}
-
-function shoot(cam) {
-  cam.aspect = ASPECT;
-  cam.updateProjectionMatrix();
-  capture.render(scene, cam);
-}
-
-// ---- 1. Extrinsic calibration from one checkerboard image per camera ----
-const SQUARE = 0.1, COLS = 7, ROWS = 6;
-const board = new THREE.Group();
-const flat = color => new THREE.MeshBasicMaterial({ color });
-board.add(new THREE.Mesh(new THREE.PlaneGeometry((COLS + 2) * SQUARE, (ROWS + 2) * SQUARE), flat(0xffffff)));
-for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
-  if ((c + r) % 2) continue;
-  const square = new THREE.Mesh(new THREE.PlaneGeometry(SQUARE, SQUARE), flat(0x000000));
-  square.position.set((c - (COLS - 1) / 2) * SQUARE, ((ROWS - 1) / 2 - r) * SQUARE, 0.001);
-  board.add(square);
-}
-board.position.set(0, 0.85, 0);
-board.visible = false;
-scene.add(board);
-
-// Centres of the black squares, ordered column by column (assumes a level tripod)
-function findSquares() {
-  const rgba = new cv.Mat(CV_HEIGHT, CV_WIDTH, cv.CV_8UC4);
-  gl.readPixels(0, 0, CV_WIDTH, CV_HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, rgba.data);
-  cv.flip(rgba, rgba, 0);
-  const gray = new cv.Mat(), mask = new cv.Mat(), kernel = cv.Mat.ones(3, 3, cv.CV_8U);
-  const contours = new cv.MatVector(), hierarchy = new cv.Mat();
-  cv.cvtColor(rgba, gray, cv.COLOR_RGBA2GRAY);
-  cv.threshold(gray, mask, 80, 255, cv.THRESH_BINARY_INV);
-  cv.erode(mask, mask, kernel, new cv.Point(-1, -1), 2);  // separate squares that touch
-  cv.findContours(mask, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
-  const found = [];
-  for (let i = 0; i < contours.size(); i++) {
-    const c = contours.get(i), quad = new cv.Mat();
-    cv.approxPolyDP(c, quad, 0.04 * cv.arcLength(c, true), true);
-    const area = cv.contourArea(c);
-    if (quad.rows === 4 && area > 150 && area < 12000 && cv.isContourConvex(quad)) {
-      // Intersection of the diagonals = true centre under perspective
-      const [x1, y1, x2, y2, x3, y3, x4, y4] = quad.data32S;
-      const t = ((x2 - x1) * (y4 - y2) - (y2 - y1) * (x4 - x2)) / ((x3 - x1) * (y4 - y2) - (y3 - y1) * (x4 - x2));
-      found.push([x1 + t * (x3 - x1), y1 + t * (y3 - y1)]);
-    }
-    c.delete(); quad.delete();
-  }
-  [rgba, gray, mask, kernel, contours, hierarchy].forEach(m => m.delete());
-  return found;
-}
-
-function calibrateCamera(cam) {
-  const side = cam.position.z > 0 ? 1 : -1;
-  board.rotation.y = side > 0 ? 0 : Math.PI;
-  const hidden = [model, floor, ...arrows];
-  hidden.forEach(o => o.visible = false);
-  board.visible = true;
-  shoot(cam);
-  const found = findSquares();
-  board.visible = false;
-  hidden.forEach(o => o.visible = true);
-
-  const object = [];
-  for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
-    if ((c + r) % 2 === 0) object.push(side * (c - (COLS - 1) / 2) * SQUARE, 0.85 + ((ROWS - 1) / 2 - r) * SQUARE, 0);
-  }
-  const n = object.length / 3;
-  if (found.length !== n) throw new Error(`Checkerboard: found ${found.length} of ${n} squares`);
-  found.sort((a, b) => a[0] - b[0]);
-  const ordered = [];
-  for (let c = 0, k = 0; c < COLS; c++) {
-    const size = object.filter((v, i) => i % 3 === 0 && Math.abs(v - side * (c - (COLS - 1) / 2) * SQUARE) < 1e-6).length;
-    ordered.push(...found.slice(k, k += size).sort((a, b) => a[1] - b[1]));
-  }
-
-  const obj = cv.matFromArray(n, 3, cv.CV_64F, object), img = cv.matFromArray(n, 2, cv.CV_64F, ordered.flat());
-  const Km = cv.matFromArray(3, 3, cv.CV_64F, K), dist = cv.Mat.zeros(4, 1, cv.CV_64F);
-  const rvec = new cv.Mat(), tvec = new cv.Mat(), Rm = new cv.Mat();
-  cv.solvePnP(obj, img, Km, dist, rvec, tvec);
-  cv.Rodrigues(rvec, Rm);
-  const R = Array.from(Rm.data64F), t = Array.from(tvec.data64F);
-  [obj, img, Km, dist, rvec, tvec, Rm].forEach(m => m.delete());
-
-  const Rt = [0, 1, 2].map(i => [R[3 * i], R[3 * i + 1], R[3 * i + 2], t[i]]);
-  const P = [0, 1, 2].map(i => [0, 1, 2, 3].map(j => K[3 * i] * Rt[0][j] + K[3 * i + 1] * Rt[1][j] + K[3 * i + 2] * Rt[2][j]));
-  const position = new THREE.Vector3(...[0, 1, 2].map(j => -(R[j] * t[0] + R[3 + j] * t[1] + R[6 + j] * t[2])));
-  return { P, errorCm: position.distanceTo(cam.position) * 100 };
-}
-
-// ---- 2. Pose detection, synchronization and triangulation ----
-const JOINTS = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 31, 32];
-const TRUTH = { 11: 'LeftArm', 12: 'RightArm', 13: 'LeftForeArm', 14: 'RightForeArm', 15: 'LeftHand', 16: 'RightHand',
-  23: 'LeftUpLeg', 24: 'RightUpLeg', 25: 'LeftLeg', 26: 'RightLeg', 27: 'LeftFoot', 28: 'RightFoot', 31: 'LeftToeBase', 32: 'RightToeBase' };
-const LINKS = [[11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [12, 14], [14, 16],
-  [23, 25], [25, 27], [27, 31], [24, 26], [26, 28], [28, 32]];
-const SCALED = [[23, 25], [25, 27], [27, 31], [24, 26], [26, 28], [28, 32], [11, 13], [13, 15], [12, 14], [14, 16]];
-
-// Standing still, arms down: used to measure bone lengths
-function neutralPose() {
-  model.position.y = baseY;
-  for (const name in bones) bones[name].node.quaternion.copy(bones[name].rest);
-  pose('LeftArm', [Z, -70]);
-  pose('RightArm', [Z, 70]);
-}
-
-function trueJoints() {
-  model.updateMatrixWorld(true);
-  const points = {};
-  for (const j of JOINTS) points[j] = bones[TRUTH[j]].node.getWorldPosition(new THREE.Vector3());
-  return points;
-}
-
-function triangulate(views) {  // weighted linear least squares (DLT)
-  const A = [0, 0, 0, 0, 0, 0, 0, 0, 0], b = [0, 0, 0];
-  for (const { P, u, v, w } of views) {
-    for (const [coord, row] of [[u, 0], [v, 1]]) {
-      const e = [0, 1, 2, 3].map(k => w * (coord * P[2][k] - P[row][k]));
-      for (let i = 0; i < 3; i++) {
-        for (let j = 0; j < 3; j++) A[3 * i + j] += e[i] * e[j];
-        b[i] -= e[i] * e[3];
-      }
-    }
-  }
-  return new THREE.Vector3(...b).applyMatrix3(new THREE.Matrix3().set(...A).invert());
-}
-
-function reprojection(X, { P, u, v, w }) {
-  const h = P.map(r => r[0] * X.x + r[1] * X.y + r[2] * X.z + r[3]);
-  return w * Math.hypot(h[0] / h[2] - u, h[1] / h[2] - v);
-}
-
-// With 3+ views, drop the worst one while it misses by more than 25 pixels
-function robust(views) {
-  let used = views, X = triangulate(used);
-  while (used.length > 2) {
-    const errors = used.map(v => reprojection(X, v) / v.w);
-    const worst = errors.indexOf(Math.max(...errors));
-    if (errors[worst] <= 25) break;
-    used = used.filter((_, i) => i !== worst);
-    X = triangulate(used);
-  }
-  return X;
-}
-
-// One frame, seen by N cameras: test which cameras swapped left and right
-function solveFrame(observations, cameras) {
-  const points = {};
-  for (const group of [[11, 12, 13, 14, 15, 16], [23, 24, 25, 26, 27, 28, 31, 32]]) {
-    let best = { error: Infinity };
-    for (let mask = 0; mask < 1 << cameras.length; mask++) {
-      const result = {};
-      let error = 0, swaps = 0;
-      for (let c = 0; c < cameras.length; c++) swaps += mask >> c & 1;
-      for (const j of group) {
-        const views = cameras.map((camera, c) => {
-          const other = mask >> c & 1 ? (j % 2 ? j + 1 : j - 1) : j;
-          return { ...observations[c][other], P: camera.P };
-        });
-        result[j] = robust(views);
-        for (const v of views) error += Math.min(reprojection(result[j], v), 50 * v.w);
-      }
-      error += swaps * 1e-6;  // on a tie, prefer fewer swaps
-      if (error < best.error) best = { error, result };
-    }
-    Object.assign(points, best.result);
-  }
-  return points;
-}
-
-// Frames without a detection are filled from the nearest detected one
-function fillGaps(seq) {
-  const known = seq.map((p, i) => p ? i : -1).filter(i => i >= 0);
-  if (known.length < seq.length / 2) throw new Error(`Pose found in only ${known.length} of ${seq.length} frames`);
-  return seq.map((p, i) => p || seq[known.reduce((x, y) => Math.abs(y - i) < Math.abs(x - i) ? y : x)]);
-}
-
-// Time offset from the vertical speed of wrists, knees and ankles
-function findOffset(a, b, max = 15) {
-  let best = { score: -Infinity, lag: 0 };
-  for (let lag = -max; lag <= max; lag++) for (const swap of [false, true]) {
-    let score = 0;
-    for (const j of [15, 16, 25, 26, 27, 28]) {
-      const other = swap ? (j % 2 ? j + 1 : j - 1) : j;
-      let ab = 0, aa = 0, bb = 0;
-      for (let i = Math.max(0, lag); i < a.length - 1 + Math.min(0, lag); i++) {
-        const x = a[i + 1][j].v - a[i][j].v, y = b[i - lag + 1][other].v - b[i - lag][other].v;
-        ab += x * y; aa += x * x; bb += y * y;
-      }
-      score += ab / Math.sqrt(aa * bb || 1);
-    }
-    if (score > best.score) best = { score, lag };
-  }
-  return best.lag;
-}
-
-// Refinement: among nearby lags, keep the one where both cameras agree best
-function refineOffset(a, b, coarse, cameras) {
-  const disagreement = lag => {
-    let sum = 0, n = 0;
-    for (let i = Math.max(0, lag); i < a.length + Math.min(0, lag); i++, n++) {
-      for (const j of [15, 16, 25, 26, 27, 28]) {
-        // the smaller of both labelings, in case camera B swapped left and right
-        sum += Math.min(...[j, j % 2 ? j + 1 : j - 1].map(other => {
-          const views = [{ ...a[i][j], P: cameras[0].P }, { ...b[i - lag][other], P: cameras[1].P }];
-          const X = triangulate(views);
-          return reprojection(X, views[0]) + reprojection(X, views[1]);
-        }));
-      }
-    }
-    return sum / n;
-  };
-  let best = { lag: coarse, error: Infinity };
-  for (let lag = coarse - 4; lag <= coarse + 4; lag++) {
-    const error = disagreement(lag);
-    if (error < best.error) best = { lag, error };
-  }
-  return best.lag;
-}
-
-// ---- 3. Filtering, scaling and joint angles ----
-// 2nd-order Butterworth run forwards and backwards (4th order, zero lag)
-function lowpass(values, cutoff = 6) {
-  const k = Math.tan(Math.PI * cutoff / FPS), n = 1 / (1 + Math.SQRT2 * k + k * k);
-  const b0 = k * k * n, a1 = 2 * (k * k - 1) * n, a2 = (1 - Math.SQRT2 * k + k * k) * n;
-  const pass = x => {
-    let x1 = x[0], x2 = x[0], y1 = x[0], y2 = x[0];
-    return x.map(x0 => {
-      const y0 = b0 * (x0 + 2 * x1 + x2) - a1 * y1 - a2 * y2;
-      x2 = x1; x1 = x0; y2 = y1; y1 = y0;
-      return y0;
-    });
-  };
-  const pad = Math.min(15, values.length - 1), first = values[0], last = values.at(-1);
-  const extended = [
-    ...values.slice(1, pad + 1).reverse().map(v => 2 * first - v), ...values,
-    ...values.slice(-pad - 1, -1).reverse().map(v => 2 * last - v)];
-  return pass(pass(extended).reverse()).reverse().slice(pad, pad + values.length);
-}
-
-function scaleBones(points, lengths) {  // keep bone lengths from the standing pose
-  SCALED.forEach(([p, c], i) => points[c].sub(points[p]).setLength(lengths[i]).add(points[p]));
-}
-
-const ANGLES = [['Knee', 23, 25, 27], ['Hip', 11, 23, 25], ['Elbow', 11, 13, 15]];
-function angles(points) {
-  return ANGLES.flatMap(([, a, b, c]) => [0, 1].map(side =>
-    180 - THREE.MathUtils.radToDeg(points[a + side].clone().sub(points[b + side]).angleTo(points[c + side].clone().sub(points[b + side])))));
-}
-const angleText = (title, v) => [title, ...ANGLES.map(([name], i) => `${name}: L ${v[2 * i].toFixed(0)}°  R ${v[2 * i + 1].toFixed(0)}°`)].join('\n');
-
-// ---- Trial ----
-let calibration, result, busy = false, count = 2;
-const toViews = landmarks => {
-  if (!landmarks) return null;
-  const out = {};
-  for (const j of JOINTS) out[j] = { u: landmarks[j].x * CV_WIDTH, v: landmarks[j].y * CV_HEIGHT, w: Math.max(landmarks[j].visibility ?? 1, 0.05) };
-  return out;
-};
-function note(text) {
-  status.textContent = text;
-  try { localStorage.setItem('trialStep', text); } catch {}
-}
-function forget() {
-  try { localStorage.removeItem('trialStep'); } catch {}
-}
-const pause = () => new Promise(resolve => setTimeout(resolve));
-
-async function recordTrial() {
-  busy = true;
-  result = null;
-  recordButton.disabled = true;
-  document.querySelectorAll('button[data-gait]').forEach(b => b.disabled = true);
-  clearOverlays();
-  const select = document.getElementById('ncam');
-  select.disabled = true;
-  try {
-    // simulated start delay of each camera, in frames (camera A is the reference)
-    const offsets = Array.from({ length: count }, (_, c) => c ? 3 + Math.floor(Math.random() * 8) : 0);
-    const views = [], neutrals = [];
-    for (let c = 0; c < count; c++) {  // one camera at a time keeps memory low
-      const name = 'ABCD'[c];
-      note(`Camera ${name}: loading MediaPipe...`);
-      const tracker = await (trackerPromise ||= createTracker().catch(err => { trackerPromise = null; throw err; }));
-      const detect = () => {
-        shoot(fixed[c]);
-        return toViews(tracker.detectForVideo(capture.domElement, clockMs += 1000 / FPS).landmarks[0]);
-      };
-      const standing = [];
-      for (let i = 0; i < 8; i++) { neutralPose(); standing.push(detect()); await pause(); }
-      neutrals.push(standing.filter(Boolean).at(-1));
-      if (!neutrals[c]) throw new Error(`No pose detected in the standing pose by camera ${name}`);
-      const seq = [];
-      for (let i = 0; i < TRIAL; i++) {
-        animate((i + offsets[c]) / FPS * gait.speed);
-        seq.push(detect());
-        if (i % 3 === 0) { note(`Camera ${name}: frame ${i + 1} of ${TRIAL}`); await pause(); }
-      }
-      views.push(fillGaps(seq));
-    }
-    note('Reconstructing...');
-    await pause();
-
-    const lags = views.map((view, c) => c ? refineOffset(views[0], view, findOffset(views[0], view), [calibration[0], calibration[c]]) : 0);
-    const index = [];  // frames that every camera recorded
-    for (let i = 0; i < TRIAL; i++) if (lags.every(lag => i - lag >= 0 && i - lag < TRIAL)) index.push(i);
-    const truth = index.map(i => { animate(i / FPS * gait.speed); return trueJoints(); });
-    const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
-    const real = truth.map(angles);
-
-    // Reconstruct with the first 2, 3, ... cameras, all from the same recording
-    const rows = [];
-    let points, estimated;
-    for (let n = 2; n <= count; n++) {
-      const cameras = calibration.slice(0, n);
-      const standing = solveFrame(neutrals.slice(0, n), cameras);
-      const lengths = SCALED.map(([p, c]) => standing[p].distanceTo(standing[c]));
-      points = index.map(i => solveFrame(views.slice(0, n).map((view, c) => view[i - lags[c]]), cameras));
-      for (const j of JOINTS) for (const axis of ['x', 'y', 'z']) {
-        lowpass(points.map(p => p[j][axis])).forEach((v, i) => points[i][j][axis] = v);
-      }
-      points.forEach(p => scaleBones(p, lengths));
-      estimated = points.map(angles);
-      const cm = group => mean(points.flatMap((p, i) => group.map(j => p[j].distanceTo(truth[i][j]) * 100))).toFixed(1);
-      const degrees = k => mean(estimated.flatMap((a, i) => [0, 1].map(s => Math.abs(a[2 * k + s] - real[i][2 * k + s])))).toFixed(0);
-      rows.push([String(n).padStart(4), cm([23, 24, 25, 26, 27, 28, 31, 32]).padStart(6), cm([11, 12, 13, 14, 15, 16]).padStart(6),
-        ...[0, 1, 2].map(k => `${degrees(k)}°`.padStart(5))].join(''));
-    }
-
-    result = { index, lags, views, points, estimated, real, start: performance.now() };
-    report.textContent = [
-      'Cams  legs  arms knee  hip elbow',
-      '      (cm)  (cm)',
-      ...rows,
-      `Sync found ${lags.slice(1).join('/')} · true ${offsets.slice(1).join('/')} frames`
-    ].join('\n');
-    window.trialResult = report.textContent;
-    forget();
-    status.textContent = `Playback: reconstruction from ${count} cameras`;
-  } catch (err) {
-    console.error(err);
-    status.textContent = `Trial failed: ${err.message || err.type}`;
-    forget();
-  }
-  busy = false;
-  select.disabled = false;
-  recordButton.disabled = false;
-  document.querySelectorAll('button[data-gait]').forEach(b => b.disabled = false);
-}
-recordButton.onclick = recordTrial;
-
-function setCameras(n) {
-  count = n;
-  result = null;
-  clearOverlays();
-  fixed.forEach((cam, i) => cam.userData.helper.visible = i < n);
-  ['.view', '.guide', '.pose'].forEach(type =>
-    document.querySelectorAll(type).forEach((el, i) => el.style.display = i < n ? '' : 'none'));
-  document.querySelectorAll('.view').forEach((view, i) => Object.assign(view.style, { left: `${i * 100 / n}%`, width: `${100 / n}%` }));
-}
-document.getElementById('ncam').onchange = e => setCameras(+e.target.value);
-setCameras(+document.getElementById('ncam').value);
-
-// ---- 4. Playback ----
-const OFFSET = new THREE.Vector3(1.3, 0, -1.3);  // beside the mannequin in the default view
-const skeleton = new THREE.LineSegments(
-  new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(LINKS.length * 6), 3)),
-  new THREE.LineBasicMaterial({ color: 0xffd60a }));
-skeleton.frustumCulled = false;
-skeleton.layers.set(1);
-const dots = JOINTS.map(j => {
-  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.025), new THREE.MeshBasicMaterial({ color: j % 2 ? 0x00ff78 : 0xff5050 }));
-  dot.layers.set(1);
-  scene.add(dot);
-  return dot;
-});
-scene.add(skeleton);
-
-function clearOverlays() {
-  document.querySelectorAll('.pose').forEach(c => c.getContext('2d').clearRect(0, 0, c.width, c.height));
-  angleBoxes.forEach(box => box.textContent = '');
-}
-
-// OpenCV.js draws the 2D keypoints of one camera over its view
+const MODEL = atob(document.getElementById('pose-model').textContent);  // embedded pose_landmarker_full.task
 let overlay;
-function drawKeypoints(c, points) {
-  overlay ||= new cv.Mat(CV_HEIGHT / 2, CV_WIDTH / 2, cv.CV_8UC4);
-  overlay.data.fill(0);
-  const at = j => new cv.Point(Math.round(points[j].u / 2), Math.round(points[j].v / 2));
-  for (const [a, b] of LINKS) cv.line(overlay, at(a), at(b), [255, 214, 10, 255], 3);
-  for (const j of JOINTS) cv.circle(overlay, at(j), 5, j % 2 ? [0, 255, 120, 255] : [255, 80, 80, 255], -1);
-  cv.imshow(document.querySelectorAll('.pose')[c], overlay);
-}
 
-let shown = -1, overlayTime = 0;
-function playback() {
-  skeleton.visible = !!result;
-  dots.forEach(d => d.visible = !!result);
-  if (!result) return false;
-  const k = Math.floor((performance.now() - result.start) / 1000 * FPS) % result.index.length;
-  const i = result.index[k], points = result.points[k];
-  animate(i / FPS * gait.speed);
-  if (k === shown) return true;
-  shown = k;
-  const position = skeleton.geometry.attributes.position;
-  LINKS.flat().forEach((j, n) => position.setXYZ(n, ...points[j].clone().add(OFFSET).toArray()));
-  position.needsUpdate = true;
-  dots.forEach((d, n) => d.position.copy(points[JOINTS[n]]).add(OFFSET));
-  if (performance.now() - overlayTime >= 1000 / 15) {
-    overlayTime = performance.now();
-    result.views.forEach((view, c) => drawKeypoints(c, view[i - result.lags[c]]));
+// Detection runs in a Web Worker so that it does not freeze the page
+const workerCode = `
+let trackers;
+onmessage = async ({ data }) => {
+  if (data.mp) {
+    try {
+      const { FilesetResolver, PoseLandmarker } = await import(data.mp + '/vision_bundle.mjs');
+      const files = await FilesetResolver.forVisionTasks(data.mp + '/wasm');
+      const create = delegate => PoseLandmarker.createFromOptions(files, {
+        baseOptions: { modelAssetBuffer: data.model, delegate }, runningMode: 'VIDEO', numPoses: 1 });
+      const one = () => create('GPU').catch(() => create('CPU'));
+      trackers = [await one(), await one()];  // one per camera: VIDEO mode tracks between frames
+      postMessage({ ready: true });
+    } catch (e) { postMessage({ error: String(e && e.message || e) }); }
+    return;
   }
-  angleBoxes[0].textContent = angleText('Reconstructed', result.estimated[k]);
-  angleBoxes[1].textContent = angleText('True', result.real[k]);
-  return true;
-}
-
-// Calibrate once everything has loaded
-(function calibrateWhenReady() {
-  if (!cv || !model) return setTimeout(calibrateWhenReady, 200);
+  const { i, run, bitmap } = data;
+  let result = { landmarks: [], worldLandmarks: [] };
   try {
-    calibration = fixed.map(calibrateCamera);
-    recordButton.disabled = false;
-    let last;
-    try { last = localStorage.getItem('trialStep'); } catch {}
-    if (last) status.textContent = `The last trial stopped at: ${last}`;
-    report.textContent = `Calibration error (cm)  ${calibration.map((c, i) => `${'ABCD'[i]} ${c.errorCm.toFixed(1)}`).join('  ')}\nPress "Record trial"`;
+    const r = trackers[i].detectForVideo(bitmap, performance.now());
+    result = { landmarks: r.landmarks, worldLandmarks: r.worldLandmarks };
+  } catch (e) { console.error(e); }
+  bitmap.close();
+  postMessage({ i, run, ...result });
+};`;
+
+let worker, ready = false, pending = 0;
+let detecting = false, run = 0;  // run changes when detection is switched, to drop late results
+function startWorker() {
+  return new Promise((resolve, reject) => {
+    setTimeout(() => ready || reject(new Error('Web Worker did not start')), START_LIMIT);
+    worker = new Worker(URL.createObjectURL(new Blob([workerCode], { type: 'text/javascript' })));
+    worker.onmessage = ({ data }) => {
+      if (data.ready) { ready = true; resolve(); }
+      else if (data.error) reject(new Error(data.error));
+      else if (!tracker) received(data);
+    };
+    worker.onerror = e => {
+      const message = e.message || 'Web Worker failed';
+      if (ready) useMainThread(message).catch(fail);
+      else reject(new Error(message));
+    };
+    worker.postMessage({ mp: MP, model: Uint8Array.from(MODEL, c => c.charCodeAt(0)) });
+  });
+}
+const angleBoxes = document.querySelectorAll('.angles');
+
+// Fallback: the previous method (detection in the page itself) if the Web Worker does not deliver
+const START_LIMIT = 30000, SKELETON_LIMIT = 20000;  // milliseconds
+let tracker, switching, lastSkeleton = 0;  // lastSkeleton = 0 until a frame has been sent
+
+function useMainThread(reason) {
+  return switching ||= (async () => {
+    console.warn(`Switching to detection without a Web Worker: ${reason}`);
+    worker?.terminate();
+    ready = false;
+    pending = 0;
+    run++;
+    angleBoxes.forEach(box => box.textContent = 'Switching detection method...');
+    const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`);
+    const files = await FilesetResolver.forVisionTasks(`${MP}/wasm`);
+    const create = delegate => PoseLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetBuffer: Uint8Array.from(MODEL, c => c.charCodeAt(0)), delegate }, runningMode: 'IMAGE', numPoses: 1
+    });
+    tracker = await create('GPU').catch(() => create('CPU'));
+    ready = true;
+    if (!detecting) angleBoxes.forEach(box => box.textContent = 'Detection off');
+  })();
+}
+
+async function loadMediaPipe() {
+  try {
+    await startWorker();
   } catch (err) {
-    console.error(err);
-    report.textContent = `Calibration failed: ${err.message || err}`;
+    await useMainThread(err.message);
   }
-})();
+}
+
+function fail(err) {
+  console.error(err);
+  angleBoxes.forEach(box => box.textContent = 'MediaPipe: failed');
+  status.textContent = `Could not load MediaPipe: ${err.message || err.type}`;
+}
+
+// Switch if no skeleton has arrived for too long (not counted while the tab is hidden)
+setInterval(() => {
+  if (!switching && ready && detecting && !document.hidden && lastSkeleton && performance.now() - lastSkeleton > SKELETON_LIMIT) {
+    useMainThread('no skeleton received').catch(fail);
+  }
+}, 1000);
+document.addEventListener('visibilitychange', () => { lastSkeleton = 0; });
+loadMediaPipe()
+  .then(() => angleBoxes.forEach(box => box.textContent = detecting ? 'MediaPipe: ready' : 'Detection off'))
+  .catch(fail);
+
+// Body landmarks only (face points are skipped). Odd = left side, even = right side
+const BONES = [[11, 12], [11, 23], [12, 24], [23, 24],
+  [11, 13], [13, 15], [12, 14], [14, 16],
+  [23, 25], [25, 27], [27, 29], [29, 31], [27, 31],
+  [24, 26], [26, 28], [28, 30], [30, 32], [28, 32]];
+
+// Angle at joint b in degrees (180 = straight), from 3D world landmarks
+function flexion(points, a, b, c) {
+  const u = new THREE.Vector3().subVectors(points[a], points[b]);
+  const v = new THREE.Vector3().subVectors(points[c], points[b]);
+  return Math.round(THREE.MathUtils.radToDeg(u.angleTo(v)));
+}
+
+// i: camera number; result: MediaPipe landmarks. OpenCV.js draws the skeleton
+function processFrame(i, result) {
+  overlay ||= new cv.Mat(CV_HEIGHT, CV_WIDTH, cv.CV_8UC4);
+  overlay.data.fill(0);  // transparent
+  const points = result.landmarks[0];
+  if (points) {
+    const at = n => new cv.Point(Math.round(points[n].x * CV_WIDTH), Math.round(points[n].y * CV_HEIGHT));
+    for (const [a, b] of BONES) cv.line(overlay, at(a), at(b), [255, 214, 10, 255], 4);
+    for (const n of new Set(BONES.flat())) {
+      cv.circle(overlay, at(n), 7, n % 2 ? [0, 255, 120, 255] : [255, 80, 80, 255], -1);
+    }
+    const w = result.worldLandmarks[0];
+    const row = (label, a, b, c) => `${label}: L ${flexion(w, a, b, c)}°  R ${flexion(w, a + 1, b + 1, c + 1)}°`;
+    angleBoxes[i].textContent = [row('Knee', 23, 25, 27), row('Hip', 11, 23, 25), row('Elbow', 11, 13, 15)].join('\n');
+  } else {
+    angleBoxes[i].textContent = 'No pose detected';
+  }
+  cv.imshow(document.querySelectorAll('.pose')[i], overlay);
+}
+
+const speed = document.getElementById('speed');
+let count = 0, busy = 0, since = 0;
+let lastFeed = 0;
+function feedOpenCV() {  // at most 15 times per second; the animation is not limited
+  const active = detecting && ready;  // is MediaPipe working?
+  if (!frames || !model || (active && pending)) return;
+  const start = performance.now();
+  if (start - lastFeed < 1000 / 15 - 4) return;  // 4 ms tolerance for screen refresh jitter
+  lastFeed = start;
+  since ||= start;
+  if (active) lastSkeleton ||= start;
+  fixed.forEach((cam, i) => {
+    cam.aspect = ASPECT;
+    cam.updateProjectionMatrix();
+    capture.render(scene, cam);
+    // Read straight from the GPU buffer (bottom-up), then flip upright
+    gl.readPixels(0, 0, CV_WIDTH, CV_HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, frames[i].data);
+    cv.flip(frames[i], frames[i], 0);
+    if (!active) return;
+    if (tracker) {
+      try { processFrame(i, tracker.detect(capture.domElement)); }
+      catch (err) { console.error(err); }
+      return;
+    }
+    pending++;
+    const id = run;
+    createImageBitmap(capture.domElement)
+      .then(bitmap => worker.postMessage({ i, run: id, bitmap }, [bitmap]))
+      .catch(err => { console.error(err); pending--; });
+  });
+  if (!active || tracker) showSpeed();
+}
+
+// A result came back from the worker
+function received(data) {
+  pending--;
+  if (!detecting || data.run !== run) return;
+  if (data.landmarks.length) lastSkeleton = performance.now();
+  processFrame(data.i, data);
+  if (!pending) showSpeed();
+}
+
+function showSpeed() {
+  // Speed, refreshed twice a second. ms = image processing + pose detection (zero if MediaPipe is not working)
+  // fps = 1000 / ms
+  const end = performance.now();
+  count++;
+  busy += end - lastFeed;
+  if (end - since >= 500) {
+    speed.textContent = `Processing: ${(1000 * count / busy).toFixed(1)} fps · ${(busy / count).toFixed(1)} ms per frame`;
+    count = busy = 0;
+    since = end;
+  }
+}
 
 const loader = new FBXLoader();
 let model, baseY;
@@ -633,103 +480,210 @@ function pose(name, ...turns) {
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
-// Procedural gaits (in place). Metres, degrees, speed in radians per second
-const GAITS = {
-  // stance = share of the cycle with the foot on the ground; pitch = foot angle keys (positive = toes down)
-  walk: { speed: 5.5, stance: 0.6, stride: 0.62, lift: 0.09, drop: -0.04, bounce: 0.03,
-          arm: 20, elbow: 18, elbowSwing: 10, lean: 3, twist: 4,
-          pitch: [[0, -20], [0.1, 0], [0.4, 0], [0.6, 40], [0.72, 28], [0.87, -4], [1, -20]] },
-  run:  { speed: 9, stance: 0.36, stride: 0.6, lift: 0.3, drop: -0.08, bounce: -0.08,
-          arm: 45, elbow: 85, elbowSwing: 15, lean: 12, twist: 8,
-          pitch: [[0, -6], [0.07, 0], [0.18, 0], [0.36, 48], [0.55, 60], [0.82, 8], [1, -6]] }
+// ---- Stroke dynamics ----
+// Sequence from coaching sources: drive = legs, body, arms; recovery = arms, body, legs; 1:2 ratio.
+// The exact start and end of each segment inside a phase are estimates.
+const DRIVE = 1 / 3;
+const TIMING = {  // [start, end] as a fraction of the phase
+  legs:  { drive: [0, 0.75], recovery: [0.40, 1] },
+  trunk: { drive: [0.30, 0.90], recovery: [0.15, 0.60] },
+  arms:  { drive: [0.55, 1], recovery: [0, 0.30] }
 };
-let gait = GAITS.walk, phase = 0, legs;
+const LEAN = { catch: 25, finish: -26 };  // trunk from vertical, + = toward the flywheel
 
-const DEG = 180 / Math.PI;
-const smooth = t => t * t * (3 - 2 * t);
-function curve(keys, u) {
-  const i = keys.findIndex(k => k[0] >= u) || 1;
-  const [u0, v0] = keys[i - 1], [u1, v1] = keys[i];
-  return v0 + (v1 - v0) * smooth((u - u0) / (u1 - u0));
+const smooth = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+// 0 = catch position, 1 = finish position
+function progress(segment, u) {
+  if (u < DRIVE) { const [a, b] = TIMING[segment].drive; return smooth((u / DRIVE - a) / (b - a)); }
+  const [a, b] = TIMING[segment].recovery;
+  return 1 - smooth(((u - DRIVE) / (1 - DRIVE) - a) / (b - a));
 }
 
-// Leg measurements in the T-pose (z = forward, y = up)
-function measureLegs() {
-  const at = n => bones[n].node.getWorldPosition(new THREE.Vector3());
-  return ['Left', 'Right'].map(side => {
-    const hip = at(side + 'UpLeg'), knee = at(side + 'Leg'), ankle = at(side + 'Foot'), toe = at(side + 'ToeBase');
-    return {
-      side, hip, ankle,
-      l1: Math.hypot(knee.y - hip.y, knee.z - hip.z),
-      l2: Math.hypot(ankle.y - knee.y, ankle.z - knee.z),
-      a1: Math.atan2(hip.z - knee.z, hip.y - knee.y),
-      a2: Math.atan2(knee.z - ankle.z, knee.y - ankle.y),
-      ball: toe.z - ankle.z, heel: -0.06
-    };
-  });
+const vec = (x, y, z) => new THREE.Vector3(x, y, z);
+let body, last = {};
+
+// Sizes measured on the T-pose
+function measure() {
+  const at = n => bones[n].node.getWorldPosition(vec(0, 0, 0));
+  const hip = at('LeftUpLeg'), knee = at('LeftLeg'), ankle = at('LeftFoot'), toe = at('LeftToeBase');
+  const shoulder = at('LeftArm'), elbow = at('LeftForeArm'), wrist = at('LeftHand');
+  const h = ankle.y, b = toe.z - ankle.z, p = -PLATE * Math.PI / 180;
+  const size = {
+    hipX: Math.abs(hip.x), thigh: hip.distanceTo(knee), shin: knee.distanceTo(ankle),
+    upper: shoulder.distanceTo(elbow), fore: elbow.distanceTo(wrist), ankleHeight: h, ball: b,
+    trunk: shoulder.y - hip.y
+  };
+  // Seat travel: from vertical shins (catch) to almost straight legs (finish)
+  const flat = ankleAt(size, p);
+  const dy = HIP_Y - flat.y;
+  const raised = ankleAt(size, (-PLATE + 25) * Math.PI / 180);  // heels up at the catch
+  const atCatch = raised.z - Math.sqrt(size.thigh ** 2 - (raised.y + size.shin - HIP_Y) ** 2);
+  const d = Math.sqrt(size.thigh ** 2 + size.shin ** 2 - 2 * size.thigh * size.shin * Math.cos(170 * Math.PI / 180));
+  size.seatCatch = atCatch;
+  size.seatFinish = flat.z - Math.sqrt(d * d - dy * dy);
+  return size;
 }
 
-// Ankle position while the foot is down: it rolls on the heel, then on the ball
-function planted(leg, g, u) {
-  const pitch = curve(g.pitch, u), t = pitch / DEG;
-  const z = pitch > 0 ? leg.ball : leg.heel, y = -leg.ankle.y;  // pivot, relative to the ankle
-  return {
-    pitch,
-    z: leg.hip.z + g.stride * (0.5 - u / g.stance) + z - (z * Math.cos(t) + y * Math.sin(t)),
-    y: leg.ankle.y + y - (y * Math.cos(t) - z * Math.sin(t))
+// Ankle position for a foot turning about its ball (pitch < 0 = toes up)
+function ankleAt(size, pitch) {
+  return { y: BALL.y + size.ankleHeight * Math.cos(pitch) + size.ball * Math.sin(pitch),
+           z: BALL.z + size.ankleHeight * Math.sin(pitch) - size.ball * Math.cos(pitch) };
+}
+
+// Turn a bone (in world space) so that its child points along a direction
+function aim(name, child, direction) {
+  const node = bones[name].node;
+  node.updateWorldMatrix(true, true);
+  const from = bones[child].node.getWorldPosition(vec(0, 0, 0)).sub(node.getWorldPosition(vec(0, 0, 0))).normalize();
+  const turn = new THREE.Quaternion().setFromUnitVectors(from, direction.clone().normalize());
+  setWorld(node, turn.multiply(node.getWorldQuaternion(new THREE.Quaternion())));
+}
+function setWorld(node, q) {
+  node.quaternion.copy(node.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q));
+  node.updateWorldMatrix(false, true);
+}
+
+// Two-bone inverse kinematics. pole = direction the knee or elbow should point to
+function limb(upper, lower, end, target, l1, l2, pole) {
+  const root = bones[upper].node.getWorldPosition(vec(0, 0, 0));
+  const axis = target.clone().sub(root);
+  const d = THREE.MathUtils.clamp(axis.length(), Math.abs(l1 - l2) + 1e-3, (l1 + l2) * 0.9995);
+  axis.normalize();
+  const side = pole.clone().addScaledVector(axis, -pole.dot(axis)).normalize();
+  const cos = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d);
+  const joint = root.clone().addScaledVector(axis, l1 * cos).addScaledVector(side, l1 * Math.sqrt(1 - cos * cos));
+  aim(upper, lower, joint.clone().sub(root));
+  aim(lower, end, root.clone().addScaledVector(axis, d).sub(joint));
+  return joint;
+}
+
+// Place a hand: fingers forward, palm down
+function grip(side, s) {
+  const b = bones[side + 'Hand'];
+  const basis = (dir, normal) => new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(dir, normal, vec(0, 0, 0).crossVectors(dir, normal)));
+  const rest = basis(vec(s, 0, 0), vec(0, 1, 0));
+  const target = basis(vec(0, -0.25, 1).normalize(), vec(0, 1, 0.25).normalize());
+  setWorld(b.node, target.multiply(rest.invert()).multiply(b.world));
+  for (const finger of ['Index', 'Middle', 'Ring', 'Pinky']) {
+    for (const n of [1, 2, 3]) pose(`${side}Hand${finger}${n}`, [Z, -s * [55, 70, 55][n - 1]]);
+  }
+}
+
+// Whole body and machine at point u of the stroke (0 = catch, 1/3 = finish)
+function animate(u) {
+  const L = progress('legs', u), T = progress('trunk', u), A = progress('arms', u);
+  for (const b of Object.values(bones)) { b.node.quaternion.copy(b.rest); }
+  const lean = LEAN.catch + (LEAN.finish - LEAN.catch) * T;
+  const hipZ = body.seatCatch + (body.seatFinish - body.seatCatch) * L;
+
+  pose('Hips', [X, lean * 0.85]);
+  pose('Spine1', [X, lean * 0.15]);
+  pose('Neck', [X, -lean * 0.5]);
+  pose('Head', [X, -lean * 0.3]);
+  model.updateMatrixWorld(true);
+  const middle = bones.LeftUpLeg.node.getWorldPosition(vec(0, 0, 0))
+    .add(bones.RightUpLeg.node.getWorldPosition(vec(0, 0, 0))).multiplyScalar(0.5);
+  model.position.add(vec(0, HIP_Y, hipZ).sub(middle));
+  model.updateMatrixWorld(true);
+  seat.position.z = hipZ - 0.03;
+
+  // Feet: flat on the plate, heels lifting near the catch
+  const lift = 1 - smooth(L / 0.35);
+  const pitch = (-PLATE + 25 * lift) * Math.PI / 180;
+  const ankle = ankleAt(body, pitch);
+  let knee;
+  for (const [side, s] of [['Left', 1], ['Right', -1]]) {
+    knee = limb(side + 'UpLeg', side + 'Leg', side + 'Foot', vec(s * 0.135, ankle.y, ankle.z), body.thigh, body.shin, vec(s * 0.12, 1, 0));
+    const foot = bones[side + 'Foot'];
+    setWorld(foot.node, new THREE.Quaternion().setFromAxisAngle(X, pitch).multiply(foot.world));
+  }
+
+  // Handle: straight arms toward the chain outlet, then pulled to the lower ribs
+  const shoulder = bones.LeftArm.node.getWorldPosition(vec(0, 0, 0)).setX(0);
+  const straight = shoulder.clone().addScaledVector(OUTLET.clone().sub(shoulder).normalize(), (body.upper + body.fore) * 0.995);
+  const a = lean * Math.PI / 180;
+  const ribs = vec(0, HIP_Y + body.trunk * 0.62 * Math.cos(a), hipZ + body.trunk * 0.62 * Math.sin(a) + 0.20);
+  const wrist = straight.clone().lerp(ribs, A);
+  let elbow;
+  for (const [side, s] of [['Left', 1], ['Right', -1]]) {
+    elbow = limb(side + 'Arm', side + 'ForeArm', side + 'Hand', wrist.clone().setX(s * 0.19), body.upper, body.fore, vec(s * 0.7, -0.5, -0.6));
+    grip(side, s);
+  }
+
+  handle.position.set(0, wrist.y - 0.025, wrist.z + 0.065);
+  const run = OUTLET.clone().sub(handle.position);
+  chain.scale.y = run.length();
+  chain.position.copy(handle.position).addScaledVector(run, 0.5);
+  chain.quaternion.setFromUnitVectors(Y, run.normalize());
+
+  // Values shown on screen (joint angles: 180 = straight)
+  const angle = (p, q, r) => Math.round(THREE.MathUtils.radToDeg(p.clone().sub(q).angleTo(r.clone().sub(q))));
+  const at = n => bones[n].node.getWorldPosition(vec(0, 0, 0));
+  last = {
+    L, T, A, lean, hipZ, wrist, handle: handle.position.z,
+    knee: angle(at('RightUpLeg'), at('RightLeg'), at('RightFoot')),
+    hip: angle(at('RightArm'), at('RightUpLeg'), at('RightLeg')),
+    elbow: angle(at('RightArm'), at('RightForeArm'), at('RightHand')),
+    shin: angle(at('RightLeg'), at('RightFoot'), at('RightFoot').clone().add(vec(0, 0, -1))),
+    // height of the handle above the knee and thigh when it passes over them
+    clearance: Math.min(...[0, 0.2, 0.4, 0.6, 0.8, 1].map(t => at('RightUpLeg').lerp(at('RightLeg'), t))
+      .concat([at('RightLeg')]).filter(q => Math.abs(q.z - handle.position.z) < 0.07).map(q => handle.position.y - q.y), 9),
+    wristError: at('RightHand').distanceTo(wrist.clone().setX(-0.19)),
+    ankleError: at('RightFoot').distanceTo(vec(-0.135, ankle.y, ankle.z))
   };
 }
 
-function footTarget(leg, g, u) {
-  if (u <= g.stance) return { ...planted(leg, g, u), down: true };
-  const s = (u - g.stance) / (1 - g.stance);
-  const from = planted(leg, g, g.stance), to = planted(leg, g, 0);
-  return {
-    pitch: curve(g.pitch, u),
-    z: from.z + (to.z - from.z) * smooth(s),
-    y: from.y + (to.y - from.y) * s + g.lift * Math.sin(Math.PI * s ** 0.8),
-    down: false
-  };
-}
+// ---- Diagram of the stroke, computed from the same model that moves the mannequin ----
+function drawDiagram() {
+  const W = 720, left = 70, right = 700, x = u => left + u * (right - left);
+  const colors = { legs: '#4fd1c5', trunk: '#f6ad55', arms: '#fc8181' };
+  const samples = Array.from({ length: 101 }, (_, i) => i / 100);
+  const text = (tx, ty, t, extra = '') => `<text x="${tx}" y="${ty}" ${extra}>${t}</text>`;
+  let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} 600" style="width:100%;max-height:calc(100vh - 70px);background:#171a20;border-radius:8px;font:13px system-ui,sans-serif" fill="#fff">`;
+  out += text(20, 26, 'Indoor rowing stroke on a RowErg', 'style="font-size:17px;font-weight:600"');
 
-function animate(p) {
-  const g = gait;
-  const cycle = (p / (2 * Math.PI)) % 1;
-  const steps = legs.map((leg, i) => {
-    const u = (cycle + i * 0.5) % 1;
-    return { leg, u, s: i ? -1 : 1, foot: footTarget(leg, g, u) };
+  // Four positions, drawn from the 3D pose seen from the side
+  const at = n => bones[n].node.getWorldPosition(vec(0, 0, 0));
+  [['Catch', 0], ['Drive', DRIVE * 0.55], ['Finish', DRIVE], ['Recovery', DRIVE + (1 - DRIVE) * 0.45]].forEach(([name, u], i) => {
+    animate(u);
+    const ox = 100 + i * 175, p = v => `${(ox + v.z * 80).toFixed(1)},${(200 - v.y * 100).toFixed(1)}`;
+    const line = (color, width, ...pts) => `<polyline points="${pts.map(p).join(' ')}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    out += line('#718096', 3, vec(0, 0.29, -0.8), vec(0, 0.29, 0.45));
+    out += `<circle cx="${p(flywheel.position).split(',')[0]}" cy="${p(flywheel.position).split(',')[1]}" r="21" fill="none" stroke="#718096" stroke-width="3"/>`;
+    out += line('#a0aec0', 1.5, at('RightHand'), OUTLET);
+    out += line(colors.legs, 5, at('RightToeBase'), at('RightFoot'), at('RightLeg'), at('RightUpLeg'));
+    out += line(colors.trunk, 5, at('RightUpLeg'), at('RightArm'));
+    out += line(colors.arms, 4, at('RightArm'), at('RightForeArm'), at('RightHand'));
+    const head = p(at('Head').add(vec(0, 0.05, 0))).split(',');
+    out += line(colors.trunk, 4, at('RightArm').setX(0), at('Head'));
+    out += `<circle cx="${head[0]}" cy="${head[1]}" r="11" fill="${colors.trunk}"/>`;
+    out += text(ox, 224, name, 'text-anchor="middle" style="font-weight:600"');
+    out += text(ox, 242, `knee ${last.knee}° · trunk ${Math.abs(Math.round(last.lean))}° ${last.lean > 0 ? 'fwd' : 'back'}`, 'text-anchor="middle" fill="#a0aec0"');
   });
 
-  // Hip height, lowered if a planted foot would be out of reach
-  let bob = g.drop + g.bounce / 2 * Math.cos(4 * Math.PI * (cycle - g.stance / 2));
-  for (const { leg, foot } of steps) {
-    if (!foot.down) continue;
-    const reach = (leg.l1 + leg.l2) * 0.999, dz = foot.z - leg.hip.z;
-    bob = Math.min(bob, foot.y + Math.sqrt(reach * reach - dz * dz) - leg.hip.y);
-  }
-  model.position.y = baseY + bob;
-
-  for (const { leg, u, s, foot } of steps) {
-    // Two-bone inverse kinematics
-    const dz = foot.z - leg.hip.z, dy = foot.y - (leg.hip.y + bob);
-    const d = THREE.MathUtils.clamp(Math.hypot(dz, dy), Math.abs(leg.l1 - leg.l2) + 1e-3, leg.l1 + leg.l2 - 1e-4);
-    const thigh = Math.atan2(-dz, -dy) - Math.acos((leg.l1 ** 2 + d * d - leg.l2 ** 2) / (2 * leg.l1 * d));
-    const bend = Math.PI - Math.acos((leg.l1 ** 2 + leg.l2 ** 2 - d * d) / (2 * leg.l1 * leg.l2));
-    const hipTurn = (thigh - leg.a1) * DEG, shinTurn = (thigh + bend - leg.a2) * DEG;
-    const side = leg.side;
-    pose(side + 'UpLeg', [X, hipTurn]);
-    pose(side + 'Leg', [X, shinTurn - hipTurn]);
-    pose(side + 'Foot', [X, foot.pitch - shinTurn]);
-    pose(side + 'ToeBase', [X, foot.down ? -Math.max(0, foot.pitch) : 0]);  // toes stay flat
-    const swing = Math.cos(2 * Math.PI * u);                                // arms oppose the legs
-    pose(side + 'Arm', [X, g.arm * swing], [Z, -78 * s]);
-    pose(side + 'ForeArm', [Y, -s * (g.elbow - g.elbowSwing * swing)]);
-  }
-  pose('Spine', [X, g.lean], [Y, g.twist * Math.cos(2 * Math.PI * cycle)]);
-}
-
-for (const button of document.querySelectorAll('button')) {
-  if (button.dataset.gait) button.onclick = () => { gait = GAITS[button.dataset.gait]; result = null; clearOverlays(); };
+  // Phase bands and segment curves
+  const band = (y, h) => `<rect x="${x(0)}" y="${y}" width="${x(DRIVE) - x(0)}" height="${h}" fill="#ffffff" opacity="0.07"/>`;
+  out += band(262, 300) + text(x(DRIVE / 2), 276, 'DRIVE (1/3)', 'text-anchor="middle"') + text(x((1 + DRIVE) / 2), 276, 'RECOVERY (2/3)', 'text-anchor="middle"');
+  out += text(20, 292, 'Segment position: 0 = catch, 100% = finish', 'fill="#a0aec0"');
+  const curve = (f, y0, h, color) => `<polyline fill="none" stroke="${color}" stroke-width="2.5" points="${samples.map(u => `${x(u)},${(y0 - f(u) * h).toFixed(1)}`).join(' ')}"/>`;
+  Object.entries(colors).forEach(([k, color], i) => {
+    out += curve(u => progress(k, u), 410, 105, color);
+    out += text(x(0.62 + i * 0.1), 292, k, `fill="${color}" style="font-weight:600"`);
+  });
+  out += text(20, 310, '100%') + text(36, 412, '0');
+  // Handle travel
+  const travel = samples.map(u => (animate(u), last.handle));
+  const hi = Math.max(...travel), lo = Math.min(...travel);
+  out += text(20, 436, `Handle travel: ${(hi - lo).toFixed(2)} m (this model)`, 'fill="#a0aec0"');
+  out += curve(u => (hi - travel[Math.round(u * 100)]) / (hi - lo), 488, 45, '#90cdf4');
+  // Handle force: peak at 0.29 s of a 0.67 s drive
+  const peak = 0.29 / 0.67, k = Math.log(0.5) / Math.log(peak);
+  out += text(20, 510, 'Handle force (shape is illustrative; peak at 0.29 s of a 0.67 s drive)', 'fill="#a0aec0"');
+  out += curve(u => u < DRIVE ? Math.sin(Math.PI * (u / DRIVE) ** k) : 0, 558, 38, '#d6bcfa');
+  out += `<line class="now" x1="${left}" x2="${left}" y1="282" y2="562" stroke="#fff" stroke-dasharray="4 4"/>`;
+  out += text(20, 586, 'Catch') + `<line x1="${x(DRIVE)}" x2="${x(DRIVE)}" y1="282" y2="562" stroke="#718096"/>` + text(x(DRIVE), 586, 'Finish', 'text-anchor="middle"') + text(x(1), 586, 'Catch', 'text-anchor="end"');
+  document.getElementById('diagram').innerHTML = out + '</svg>';
 }
 
 function show(object) {
@@ -744,17 +698,18 @@ function show(object) {
   model.position.x -= center.x;
   model.position.z -= center.z;
   model.position.y -= box.min.y;
+  model.traverse(o => o.isMesh && (o.frustumCulled = false));
 
   scene.add(model);
 
-  baseY = model.position.y;
   model.updateMatrixWorld(true);
   model.traverse(o => {
     if (!o.isBone) return;
     const name = o.name.replace(/^mixamorig\d*:?/, '');
-    bones[name] ??= { node: o, rest: o.quaternion.clone(), parent: o.parent.getWorldQuaternion(new THREE.Quaternion()) };
+    bones[name] ??= { node: o, rest: o.quaternion.clone(), parent: o.parent.getWorldQuaternion(new THREE.Quaternion()), world: o.getWorldQuaternion(new THREE.Quaternion()) };
   });
-  legs = measureLegs();
+  body = measure();
+  drawDiagram();
   status.textContent = '';
 }
 
@@ -783,7 +738,7 @@ async function load() {
   }
   try {
     show(loader.parse(Uint8Array.from(atob(BACKUP), c => c.charCodeAt(0)).buffer, ''));
-    status.textContent = `Showing backup copy. Link failed: ${errors.join(' | ')}`;
+    console.warn(`Showing backup copy. Link failed: ${errors.join(' | ')}`);
   } catch (err) {
     status.textContent = `Could not load the model: ${err.message}`;
   }
@@ -799,23 +754,59 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
+let spm = 28, u = 0;
+const menu = document.getElementById('menu'), burger = document.getElementById('burger');
+const openMenu = open => { menu.hidden = !open; burger.setAttribute('aria-expanded', open); };
+burger.onclick = () => openMenu(menu.hidden);
+addEventListener('pointerdown', e => { if (!e.target.closest('#menu, #burger')) openMenu(false); }, true);
+for (const button of document.querySelectorAll('[data-spm]')) button.onclick = () => {
+  spm = +button.dataset.spm;
+  menu.querySelectorAll('[data-spm]').forEach(b => b.classList.toggle('on', b === button));
+  openMenu(false);
+};
+document.getElementById('detect').onclick = e => {
+  detecting = !detecting;
+  run++;
+  lastSkeleton = 0;
+  count = busy = since = 0;
+  e.target.textContent = `Pose detection: ${detecting ? 'on' : 'off'}`;
+  e.target.classList.toggle('on', detecting);
+  e.target.setAttribute('aria-pressed', detecting);
+  for (const canvas of document.querySelectorAll('.pose')) canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+  angleBoxes.forEach(box => box.textContent = detecting ? 'Detecting...' : 'Detection off');
+  openMenu(false);
+};
+const panel = document.getElementById('diagram');
+document.getElementById('show').onclick = () => { panel.style.display = panel.style.display === 'block' ? 'none' : 'block'; };
+window.setStroke = v => { window.frozen = v; };  // used for checks
+
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
-  phase += clock.getDelta() * gait.speed;
+  const dt = Math.min(clock.getDelta(), 0.1);
+  u = window.frozen ?? (u + dt * spm / 60) % 1;
+  if (model) {
+    animate(u);
+    fan.rotation.x += dt * (u < DRIVE ? 14 + 26 * smooth(u / DRIVE) : 40 - 24 * (u - DRIVE) / (1 - DRIVE));
+    const x = 70 + u * 630;
+    panel.querySelector('.now')?.setAttribute('x1', x);
+    panel.querySelector('.now')?.setAttribute('x2', x);
+    document.getElementById('live').textContent =
+      `${u < DRIVE ? 'DRIVE   ' : 'RECOVERY'}  ${spm} spm\nknee ${last.knee}°  hip ${last.hip}°\nelbow ${last.elbow}°  trunk ${Math.round(last.lean)}°`;
+    window.values = last;
+  }
   controls.update();
-  if (busy) return;  // the trial is using the mannequin
-  if (model && !playback()) animate(phase);
-  const low = Math.round(innerHeight * 0.45), panel = innerWidth / count;
+  feedOpenCV();
+  const low = Math.round(innerHeight * 0.45), half = innerWidth / 2;
   draw(camera, 0, low, innerWidth, innerHeight - low);
   // Largest 9:16 frame that fits in each panel
-  const width = Math.min(panel, low * ASPECT), height = width / ASPECT;
+  const width = Math.min(half, low * ASPECT), height = width / ASPECT;
   // Paint the whole bottom strip black; only the 9:16 camera frames are drawn over it
   renderer.setScissor(0, 0, innerWidth, low);
   renderer.setClearColor(0x000000);
   renderer.clear();
   const guides = document.querySelectorAll('.guide');
-  fixed.slice(0, count).forEach((cam, i) => {
-    const x = i * panel + (panel - width) / 2, y = (low - height) / 2;
+  fixed.forEach((cam, i) => {
+    const x = i * half + (half - width) / 2, y = (low - height) / 2;
     draw(cam, x, y, width, height);
     const rect = { left: `${x}px`, bottom: `${y}px`, width: `${width}px`, height: `${height}px` };
     Object.assign(guides[i].style, rect);
