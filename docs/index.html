@@ -8,7 +8,9 @@
   body { margin: 0; overflow: hidden; background: #20242b; }
   #gaits { position: fixed; top: 12px; right: 12px; }
   .view { position: fixed; bottom: 0; height: 45%; width: 50%; box-sizing: border-box; border: 1px solid #555; padding: 6px 10px; color: #fff; font: 14px system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
-  button { padding: 8px 20px; font-size: 15px; cursor: pointer; }
+  select { padding: 7px; font-size: 15px; }
+  #gaits { text-align: right; left: 8px; }
+  button { padding: 8px 12px; font-size: 15px; cursor: pointer; }
   .guide { position: fixed; pointer-events: none; z-index: 1; opacity: 0.5;
     background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%3E%3Cline%20x1%3D%2233.33%25%22%20y1%3D%220%22%20x2%3D%2233.33%25%22%20y2%3D%22100%25%22%20stroke%3D%22%23fff%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Cline%20x1%3D%2266.67%25%22%20y1%3D%220%22%20x2%3D%2266.67%25%22%20y2%3D%22100%25%22%20stroke%3D%22%23fff%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Cline%20x1%3D%220%22%20y1%3D%2233.33%25%22%20x2%3D%22100%25%22%20y2%3D%2233.33%25%22%20stroke%3D%22%23fff%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Cline%20x1%3D%220%22%20y1%3D%2266.67%25%22%20x2%3D%22100%25%22%20y2%3D%2266.67%25%22%20stroke%3D%22%23fff%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Cline%20x1%3D%2250%25%22%20y1%3D%220%22%20x2%3D%2250%25%22%20y2%3D%22100%25%22%20stroke%3D%22%23ffd60a%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Cline%20x1%3D%220%22%20y1%3D%2250%25%22%20x2%3D%22100%25%22%20y2%3D%2250%25%22%20stroke%3D%22%23ffd60a%22%20stroke-width%3D%220.5%22%20vector-effect%3D%22non-scaling-stroke%22/%3E%3Crect%20width%3D%22100%25%22%20height%3D%22100%25%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%221%22/%3E%3C/svg%3E"); }
   #report { position: fixed; bottom: calc(45% + 8px); left: 12px; color: #fff; font: 12px ui-monospace, Menlo, monospace; white-space: pre; background: #0009; padding: 6px 8px; pointer-events: none; }
@@ -26,12 +28,18 @@
 </script>
 </head>
 <body>
-<div id="gaits"><button data-gait="walk">Walk</button> <button data-gait="run">Run</button> <button id="record" disabled>Record trial</button></div>
-<div class="view" style="left: 0">Camera A · +45°<div class="angles"></div></div>
-<div class="view" style="left: 50%">Camera B · −45°<div class="angles"></div></div>
+<div id="gaits"><button data-gait="walk">Walk</button> <button data-gait="run">Run</button> <select id="ncam" aria-label="Number of cameras"><option value="2">2 cameras</option><option value="3">3 cameras</option><option value="4">4 cameras</option></select> <button id="record" disabled>Record trial</button></div>
+<div class="view">A · +45°<div class="angles"></div></div>
+<div class="view">B · −45°<div class="angles"></div></div>
+<div class="view">C · +135°<div class="angles"></div></div>
+<div class="view">D · −135°<div class="angles"></div></div>
+<div class="guide"></div>
+<div class="guide"></div>
 <div class="guide"></div>
 <div class="guide"></div>
 <div id="report">Loading...</div>
+<canvas class="pose"></canvas>
+<canvas class="pose"></canvas>
 <canvas class="pose"></canvas>
 <canvas class="pose"></canvas>
 <div id="status">Loading...</div>
@@ -70,7 +78,7 @@ const VFOV = 2 * Math.atan(34.62 / 2 / 24) * 180 / Math.PI;  // long side is ver
 
 // Two tripod cameras at +45 and -45 degrees from the front, as in OpenCap's validation setup
 const R45 = 1.9 * Math.SQRT1_2;
-const fixed = [[R45, 0.85, R45], [-R45, 0.85, R45]].map(position => {
+const fixed = [[R45, 0.85, R45], [-R45, 0.85, R45], [R45, 0.85, -R45], [-R45, 0.85, -R45]].map(position => {
   const cam = new THREE.PerspectiveCamera(VFOV, ASPECT, 0.1, 100);
   cam.position.set(...position);
   cam.lookAt(0, 0.85, 0);
@@ -83,6 +91,7 @@ const fixed = [[R45, 0.85, R45], [-R45, 0.85, R45]].map(position => {
   const helper = new THREE.CameraHelper(marker);
   helper.layers.set(1);
   scene.add(helper);
+  cam.userData.helper = helper;
   return cam;
 });
 
@@ -227,6 +236,8 @@ function findSquares() {
 }
 
 function calibrateCamera(cam) {
+  const side = cam.position.z > 0 ? 1 : -1;
+  board.rotation.y = side > 0 ? 0 : Math.PI;
   const hidden = [model, floor, ...arrows];
   hidden.forEach(o => o.visible = false);
   board.visible = true;
@@ -237,14 +248,14 @@ function calibrateCamera(cam) {
 
   const object = [];
   for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
-    if ((c + r) % 2 === 0) object.push((c - (COLS - 1) / 2) * SQUARE, 0.85 + ((ROWS - 1) / 2 - r) * SQUARE, 0);
+    if ((c + r) % 2 === 0) object.push(side * (c - (COLS - 1) / 2) * SQUARE, 0.85 + ((ROWS - 1) / 2 - r) * SQUARE, 0);
   }
   const n = object.length / 3;
   if (found.length !== n) throw new Error(`Checkerboard: found ${found.length} of ${n} squares`);
   found.sort((a, b) => a[0] - b[0]);
   const ordered = [];
   for (let c = 0, k = 0; c < COLS; c++) {
-    const size = object.filter((v, i) => i % 3 === 0 && Math.abs(v - (c - (COLS - 1) / 2) * SQUARE) < 1e-6).length;
+    const size = object.filter((v, i) => i % 3 === 0 && Math.abs(v - side * (c - (COLS - 1) / 2) * SQUARE) < 1e-6).length;
     ordered.push(...found.slice(k, k += size).sort((a, b) => a[1] - b[1]));
   }
 
@@ -304,22 +315,40 @@ function reprojection(X, { P, u, v, w }) {
   return w * Math.hypot(h[0] / h[2] - u, h[1] / h[2] - v);
 }
 
-// One frame: triangulate, testing whether camera B swapped left and right
-function solveFrame(a, b, cameras) {
+// With 3+ views, drop the worst one while it misses by more than 25 pixels
+function robust(views) {
+  let used = views, X = triangulate(used);
+  while (used.length > 2) {
+    const errors = used.map(v => reprojection(X, v) / v.w);
+    const worst = errors.indexOf(Math.max(...errors));
+    if (errors[worst] <= 25) break;
+    used = used.filter((_, i) => i !== worst);
+    X = triangulate(used);
+  }
+  return X;
+}
+
+// One frame, seen by N cameras: test which cameras swapped left and right
+function solveFrame(observations, cameras) {
   const points = {};
   for (const group of [[11, 12, 13, 14, 15, 16], [23, 24, 25, 26, 27, 28, 31, 32]]) {
-    const options = [false, true].map(swap => {
+    let best = { error: Infinity };
+    for (let mask = 0; mask < 1 << cameras.length; mask++) {
       const result = {};
-      let error = 0;
+      let error = 0, swaps = 0;
+      for (let c = 0; c < cameras.length; c++) swaps += mask >> c & 1;
       for (const j of group) {
-        const other = swap ? (j % 2 ? j + 1 : j - 1) : j;
-        const views = [{ ...a[j], P: cameras[0].P }, { ...b[other], P: cameras[1].P }];
-        result[j] = triangulate(views);
-        error += reprojection(result[j], views[0]) + reprojection(result[j], views[1]);
+        const views = cameras.map((camera, c) => {
+          const other = mask >> c & 1 ? (j % 2 ? j + 1 : j - 1) : j;
+          return { ...observations[c][other], P: camera.P };
+        });
+        result[j] = robust(views);
+        for (const v of views) error += Math.min(reprojection(result[j], v), 50 * v.w);
       }
-      return { result, error };
-    });
-    Object.assign(points, (options[0].error <= options[1].error ? options[0] : options[1]).result);
+      error += swaps * 1e-6;  // on a tie, prefer fewer swaps
+      if (error < best.error) best = { error, result };
+    }
+    Object.assign(points, best.result);
   }
   return points;
 }
@@ -334,12 +363,13 @@ function fillGaps(seq) {
 // Time offset from the vertical speed of wrists, knees and ankles
 function findOffset(a, b, max = 15) {
   let best = { score: -Infinity, lag: 0 };
-  for (let lag = -max; lag <= max; lag++) {
+  for (let lag = -max; lag <= max; lag++) for (const swap of [false, true]) {
     let score = 0;
     for (const j of [15, 16, 25, 26, 27, 28]) {
+      const other = swap ? (j % 2 ? j + 1 : j - 1) : j;
       let ab = 0, aa = 0, bb = 0;
       for (let i = Math.max(0, lag); i < a.length - 1 + Math.min(0, lag); i++) {
-        const x = a[i + 1][j].v - a[i][j].v, y = b[i - lag + 1][j].v - b[i - lag][j].v;
+        const x = a[i + 1][j].v - a[i][j].v, y = b[i - lag + 1][other].v - b[i - lag][other].v;
         ab += x * y; aa += x * x; bb += y * y;
       }
       score += ab / Math.sqrt(aa * bb || 1);
@@ -354,7 +384,6 @@ function refineOffset(a, b, coarse, cameras) {
   const disagreement = lag => {
     let sum = 0, n = 0;
     for (let i = Math.max(0, lag); i < a.length + Math.min(0, lag); i++, n++) {
-      const points = solveFrame(a[i], b[i - lag], cameras);
       for (const j of [15, 16, 25, 26, 27, 28]) {
         // the smaller of both labelings, in case camera B swapped left and right
         sum += Math.min(...[j, j % 2 ? j + 1 : j - 1].map(other => {
@@ -406,7 +435,7 @@ function angles(points) {
 const angleText = (title, v) => [title, ...ANGLES.map(([name], i) => `${name}: L ${v[2 * i].toFixed(0)}°  R ${v[2 * i + 1].toFixed(0)}°`)].join('\n');
 
 // ---- Trial ----
-let calibration, result, busy = false;
+let calibration, result, busy = false, count = 2;
 const toViews = landmarks => {
   if (!landmarks) return null;
   const out = {};
@@ -428,11 +457,15 @@ async function recordTrial() {
   recordButton.disabled = true;
   document.querySelectorAll('button[data-gait]').forEach(b => b.disabled = true);
   clearOverlays();
+  const select = document.getElementById('ncam');
+  select.disabled = true;
   try {
-    const offset = 3 + Math.floor(Math.random() * 8);  // simulated start delay of camera B, in frames
+    // simulated start delay of each camera, in frames (camera A is the reference)
+    const offsets = Array.from({ length: count }, (_, c) => c ? 3 + Math.floor(Math.random() * 8) : 0);
     const views = [], neutrals = [];
-    for (let c = 0; c < 2; c++) {  // one camera at a time keeps memory low
-      note(`Camera ${'AB'[c]}: loading MediaPipe...`);
+    for (let c = 0; c < count; c++) {  // one camera at a time keeps memory low
+      const name = 'ABCD'[c];
+      note(`Camera ${name}: loading MediaPipe...`);
       const tracker = await (trackerPromise ||= createTracker().catch(err => { trackerPromise = null; throw err; }));
       const detect = () => {
         shoot(fixed[c]);
@@ -441,57 +474,77 @@ async function recordTrial() {
       const standing = [];
       for (let i = 0; i < 8; i++) { neutralPose(); standing.push(detect()); await pause(); }
       neutrals.push(standing.filter(Boolean).at(-1));
+      if (!neutrals[c]) throw new Error(`No pose detected in the standing pose by camera ${name}`);
       const seq = [];
       for (let i = 0; i < TRIAL; i++) {
-        animate((i + (c ? offset : 0)) / FPS * gait.speed);
+        animate((i + offsets[c]) / FPS * gait.speed);
         seq.push(detect());
-        if (i % 3 === 0) { note(`Camera ${'AB'[c]}: frame ${i + 1} of ${TRIAL}`); await pause(); }
+        if (i % 3 === 0) { note(`Camera ${name}: frame ${i + 1} of ${TRIAL}`); await pause(); }
       }
       views.push(fillGaps(seq));
     }
     note('Reconstructing...');
-    if (!neutrals[0] || !neutrals[1]) throw new Error('No pose detected in the standing pose');
+    await pause();
 
-    const standing = solveFrame(neutrals[0], neutrals[1], calibration);
-    const lengths = SCALED.map(([p, c]) => standing[p].distanceTo(standing[c]));
-
-    const coarse = findOffset(views[0], views[1]);
-    const lag = refineOffset(views[0], views[1], coarse, calibration);
-    const index = [];
-    for (let i = Math.max(0, lag); i < TRIAL + Math.min(0, lag); i++) index.push(i);
-    const raw = index.map(i => solveFrame(views[0][i], views[1][i - lag], calibration));
-    for (const j of JOINTS) for (const axis of ['x', 'y', 'z']) {
-      lowpass(raw.map(p => p[j][axis])).forEach((v, i) => raw[i][j][axis] = v);
-    }
-    raw.forEach(p => scaleBones(p, lengths));
-
-    // Compare with the mannequin's real skeleton at the same instants
+    const lags = views.map((view, c) => c ? refineOffset(views[0], view, findOffset(views[0], view), [calibration[0], calibration[c]]) : 0);
+    const index = [];  // frames that every camera recorded
+    for (let i = 0; i < TRIAL; i++) if (lags.every(lag => i - lag >= 0 && i - lag < TRIAL)) index.push(i);
     const truth = index.map(i => { animate(i / FPS * gait.speed); return trueJoints(); });
     const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
-    const cm = group => mean(raw.flatMap((p, i) => group.map(j => p[j].distanceTo(truth[i][j]) * 100)));
-    const estimated = raw.map(angles), real = truth.map(angles);
-    const degrees = k => mean(estimated.flatMap((a, i) => [0, 1].map(s => Math.abs(a[2 * k + s] - real[i][2 * k + s]))));
+    const real = truth.map(angles);
 
-    result = { index, lag, views, points: raw, estimated, real, start: performance.now() };
+    // Reconstruct with the first 2, 3, ... cameras, all from the same recording
+    const rows = [];
+    let points, estimated;
+    for (let n = 2; n <= count; n++) {
+      const cameras = calibration.slice(0, n);
+      const standing = solveFrame(neutrals.slice(0, n), cameras);
+      const lengths = SCALED.map(([p, c]) => standing[p].distanceTo(standing[c]));
+      points = index.map(i => solveFrame(views.slice(0, n).map((view, c) => view[i - lags[c]]), cameras));
+      for (const j of JOINTS) for (const axis of ['x', 'y', 'z']) {
+        lowpass(points.map(p => p[j][axis])).forEach((v, i) => points[i][j][axis] = v);
+      }
+      points.forEach(p => scaleBones(p, lengths));
+      estimated = points.map(angles);
+      const cm = group => mean(points.flatMap((p, i) => group.map(j => p[j].distanceTo(truth[i][j]) * 100))).toFixed(1);
+      const degrees = k => mean(estimated.flatMap((a, i) => [0, 1].map(s => Math.abs(a[2 * k + s] - real[i][2 * k + s])))).toFixed(0);
+      rows.push([String(n).padStart(4), cm([23, 24, 25, 26, 27, 28, 31, 32]).padStart(6), cm([11, 12, 13, 14, 15, 16]).padStart(6),
+        ...[0, 1, 2].map(k => `${degrees(k)}°`.padStart(5))].join(''));
+    }
+
+    result = { index, lags, views, points, estimated, real, start: performance.now() };
     report.textContent = [
-      `Calibration error  A ${calibration[0].errorCm.toFixed(1)} cm  B ${calibration[1].errorCm.toFixed(1)} cm`,
-      `Sync offset        found ${lag}  true ${offset} frames`,
-      `Joint error        legs ${cm([23, 24, 25, 26, 27, 28, 31, 32]).toFixed(1)} cm  arms ${cm([11, 12, 13, 14, 15, 16]).toFixed(1)} cm`,
-      `Angle error        ${ANGLES.map(([name], k) => `${name} ${degrees(k).toFixed(0)}°`).join('  ')}`
+      'Cams  legs  arms knee  hip elbow',
+      '      (cm)  (cm)',
+      ...rows,
+      `Sync found ${lags.slice(1).join('/')} · true ${offsets.slice(1).join('/')} frames`
     ].join('\n');
     window.trialResult = report.textContent;
     forget();
-    status.textContent = 'Playback: the skeleton beside the mannequin is the reconstruction';
+    status.textContent = `Playback: reconstruction from ${count} cameras`;
   } catch (err) {
     console.error(err);
     status.textContent = `Trial failed: ${err.message || err.type}`;
     forget();
   }
   busy = false;
+  select.disabled = false;
   recordButton.disabled = false;
   document.querySelectorAll('button[data-gait]').forEach(b => b.disabled = false);
 }
 recordButton.onclick = recordTrial;
+
+function setCameras(n) {
+  count = n;
+  result = null;
+  clearOverlays();
+  fixed.forEach((cam, i) => cam.userData.helper.visible = i < n);
+  ['.view', '.guide', '.pose'].forEach(type =>
+    document.querySelectorAll(type).forEach((el, i) => el.style.display = i < n ? '' : 'none'));
+  document.querySelectorAll('.view').forEach((view, i) => Object.assign(view.style, { left: `${i * 100 / n}%`, width: `${100 / n}%` }));
+}
+document.getElementById('ncam').onchange = e => setCameras(+e.target.value);
+setCameras(+document.getElementById('ncam').value);
 
 // ---- 4. Playback ----
 const OFFSET = new THREE.Vector3(1.3, 0, -1.3);  // beside the mannequin in the default view
@@ -540,8 +593,7 @@ function playback() {
   dots.forEach((d, n) => d.position.copy(points[JOINTS[n]]).add(OFFSET));
   if (performance.now() - overlayTime >= 1000 / 15) {
     overlayTime = performance.now();
-    drawKeypoints(0, result.views[0][i]);
-    drawKeypoints(1, result.views[1][i - result.lag]);
+    result.views.forEach((view, c) => drawKeypoints(c, view[i - result.lags[c]]));
   }
   angleBoxes[0].textContent = angleText('Reconstructed', result.estimated[k]);
   angleBoxes[1].textContent = angleText('True', result.real[k]);
@@ -557,7 +609,7 @@ function playback() {
     let last;
     try { last = localStorage.getItem('trialStep'); } catch {}
     if (last) status.textContent = `The last trial stopped at: ${last}`;
-    report.textContent = `Calibration error  A ${calibration[0].errorCm.toFixed(1)} cm  B ${calibration[1].errorCm.toFixed(1)} cm\nPress "Record trial"`;
+    report.textContent = `Calibration error (cm)  ${calibration.map((c, i) => `${'ABCD'[i]} ${c.errorCm.toFixed(1)}`).join('  ')}\nPress "Record trial"`;
   } catch (err) {
     console.error(err);
     report.textContent = `Calibration failed: ${err.message || err}`;
@@ -753,17 +805,17 @@ renderer.setAnimationLoop(() => {
   controls.update();
   if (busy) return;  // the trial is using the mannequin
   if (model && !playback()) animate(phase);
-  const low = Math.round(innerHeight * 0.45), half = innerWidth / 2;
+  const low = Math.round(innerHeight * 0.45), panel = innerWidth / count;
   draw(camera, 0, low, innerWidth, innerHeight - low);
   // Largest 9:16 frame that fits in each panel
-  const width = Math.min(half, low * ASPECT), height = width / ASPECT;
+  const width = Math.min(panel, low * ASPECT), height = width / ASPECT;
   // Paint the whole bottom strip black; only the 9:16 camera frames are drawn over it
   renderer.setScissor(0, 0, innerWidth, low);
   renderer.setClearColor(0x000000);
   renderer.clear();
   const guides = document.querySelectorAll('.guide');
-  fixed.forEach((cam, i) => {
-    const x = i * half + (half - width) / 2, y = (low - height) / 2;
+  fixed.slice(0, count).forEach((cam, i) => {
+    const x = i * panel + (panel - width) / 2, y = (low - height) / 2;
     draw(cam, x, y, width, height);
     const rect = { left: `${x}px`, bottom: `${y}px`, width: `${width}px`, height: `${height}px` };
     Object.assign(guides[i].style, rect);
