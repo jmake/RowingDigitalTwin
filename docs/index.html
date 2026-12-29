@@ -78,11 +78,12 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x20242b);
 
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 100);
-camera.position.set(3.0, 1.7, 1.6);
+camera.position.set(2.3, 0.95, 2.95);  // starting view, like the reference photo
 camera.layers.enable(1); // camera markers show only in the main view
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0.55, 0);
+controls.target.set(0, 0.65, 0.3);
+if (innerWidth / (innerHeight * 0.55) > 1.3) camera.position.lerp(controls.target, 0.25);  // closer on wide screens
 controls.enableDamping = true;
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 0.7));
@@ -161,7 +162,7 @@ for (const [direction, color] of [[[1, 0, 0], 0xff4444], [[0, 1, 0], 0x44dd44], 
 const RAIL = { from: -1.22, to: 0.15 };
 const SEAT_TOP = 0.36, HIP_Y = SEAT_TOP + 0.10;
 const BALL = { y: 0.27, z: 0.40 }, PLATE = 45;   // ball of the foot, footplate angle (deg)
-const OUTLET = new THREE.Vector3(0, 0.53, 0.68); // where the chain leaves the flywheel case
+const OUTLET = new THREE.Vector3(0, 0.57, 0.72); // where the chain leaves the flywheel case
 
 // ---- Physically based materials and textures generated in code ----
 let seed = 7;
@@ -227,12 +228,10 @@ function tube(a, b, radius, material) {
   return m;
 }
 const railLength = RAIL.to - RAIL.from, railZ = (RAIL.to + RAIL.from) / 2;
-box(0.055, 0.085, railLength, ALU, 0, 0.245, railZ);          // aluminium monorail
-box(0.075, 0.012, railLength, STEEL, 0, 0.293, railZ);        // stainless track
-box(0.07, 0.10, 0.03, BLACK, 0, 0.25, RAIL.from);             // end cap
-tube([0, 0.22, -1.14], [0, 0.04, -1.17], 0.028, PAINT);       // rear leg
-box(0.44, 0.04, 0.09, PAINT, 0, 0.02, -1.17);
-for (const x of [-0.2, 0.2]) box(0.06, 0.012, 0.095, RUBBER, x, 0.004, -1.17);
+const grain = texture(128, 128, (c, w, h) => speckle(c, w, h, '#808080', ['#9a9a9a', '#666666'], 2500, 1), 6, 6);
+grain.colorSpace = THREE.NoColorSpace;
+const FRAME_PAINT = glossy({ color: 0x0d0e10, roughness: 0.55, metalness: 0.35, clearcoat: 0.35, clearcoatRoughness: 0.35, bumpMap: grain, bumpScale: 0.6 });
+const TRACK = mat(0xffffff, 0.22, 1, { map: brushed });
 function beam(a, b, width, height, material) {                 // box running from a to b
   const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b), d = to.clone().sub(from);
   const m = box(width, height, d.length(), material, 0, 0, 0);
@@ -240,65 +239,129 @@ function beam(a, b, width, height, material) {                 // box running fr
   m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d.normalize());
   return m;
 }
-beam([0, 0.235, 0.13], [0, 0.21, 0.42], 0.075, 0.085, PAINT); // joint with the monorail
-beam([0, 0.19, 0.38], [0, 0.34, 0.80], 0.08, 0.10, PAINT);    // sloped front beam
-for (const x of [-1, 1]) {
-  tube([x * 0.07, 0.33, 0.76], [x * 0.25, 0.045, 1.175], 0.028, PAINT);  // splayed front legs
-  tube([x * 0.05, 0.27, 0.62], [x * 0.11, 0.045, 1.14], 0.022, PAINT);
+box(0.05, 0.095, railLength, FRAME_PAINT, 0, 0.240, railZ);    // monorail
+box(0.056, 0.008, railLength - 0.02, TRACK, 0, 0.292, railZ);  // stainless track
+box(0.058, 0.108, 0.022, BLACK, 0, 0.240, RAIL.from);          // end cap
+// Rear leg: flat post with a diagonal brace
+beam([0, 0.21, -1.17], [0, 0.03, -1.17], 0.035, 0.075, FRAME_PAINT);
+box(0.44, 0.04, 0.07, FRAME_PAINT, 0, 0.028, -1.17);
+for (const x of [-0.22, 0.22]) box(0.045, 0.05, 0.085, RUBBER, x, 0.026, -1.17);
+beam([0, 0.238, 0.12], [0, 0.262, 0.34], 0.062, 0.095, FRAME_PAINT);  // joint with the monorail
+beam([0, 0.262, 0.30], [0, 0.550, 0.82], 0.062, 0.115, FRAME_PAINT);  // straight front beam
+const bolt = (x, y, z) => (cylinder(0.008, 0.006, STEEL, x, y, z).rotation.z = Math.PI / 2);
+for (const x of [-0.033, 0.033]) {
+  for (const [y, z] of [[0.262, 0.165], [0.215, 0.165], [0.33, 0.39], [0.50, 0.73], [0.24, -1.19]]) bolt(x, y, z);
 }
-box(0.61, 0.045, 0.085, PAINT, 0, 0.035, 1.175);              // 61 cm front foot
-for (const x of [-0.27, 0.27]) {
-  box(0.065, 0.012, 0.09, RUBBER, x, 0.006, 1.175);
-  cylinder(0.03, 0.03, BLACK, x, 0.04, 1.225).rotation.z = Math.PI / 2;  // transport wheels
+box(0.07, 0.112, 0.018, BLACK, 0, 0.245, 0.135);               // separation joint
+box(0.02, 0.014, 0.07, GREY, 0.042, 0.215, 0.14);              // latch lever
+for (const x of [-0.042, 0.042]) {                             // handle holder on the beam
+  box(0.014, 0.05, 0.03, BLACK, x, 0.437, 0.50);
+  box(0.014, 0.014, 0.05, BLACK, x, 0.466, 0.488);
+}
+box(0.098, 0.014, 0.03, BLACK, 0, 0.418, 0.50);
+// Two flat struts each side, meeting at the front foot, with welded corner plates
+function gusset(points, x, material = FRAME_PAINT, thickness = 0.008) {   // flat plate drawn in (z, y)
+  const shape = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)));
+  const plate = mesh(new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false }), material, x + thickness / 2, 0, 0);
+  plate.rotation.y = -Math.PI / 2;
+  return plate;
+}
+for (const x of [-1, 1]) {
+  beam([x * 0.05, 0.47, 0.86], [x * 0.20, 0.06, 1.13], 0.022, 0.046, FRAME_PAINT);
+  beam([x * 0.08, 0.50, 1.11], [x * 0.20, 0.06, 1.14], 0.018, 0.032, FRAME_PAINT);
+  gusset([[1.075, 0.065], [1.155, 0.065], [1.14, 0.17], [1.115, 0.16]], x * 0.196);
+  gusset([[0.84, 0.46], [0.91, 0.49], [0.89, 0.40]], x * 0.055);
+}
+gusset([[-1.165, 0.06], [-1.075, 0.19], [-1.165, 0.19]], 0);   // rear leg plate
+box(0.56, 0.045, 0.07, FRAME_PAINT, 0, 0.045, 1.14);
+for (const x of [-0.285, 0.285]) {
+  box(0.04, 0.05, 0.085, RUBBER, x, 0.026, 1.14);
+  cylinder(0.042, 0.022, RUBBER, x * 0.93, 0.055, 1.19).rotation.z = Math.PI / 2;   // caster wheels
+  cylinder(0.016, 0.026, GREY, x * 0.93, 0.055, 1.19).rotation.z = Math.PI / 2;
 }
 
-// Flywheel: closed housing with vent slots on both sides
+// Flywheel: black drum, grey perforated band around it, fine wire grille on both faces
 const flywheel = new THREE.Group();
-flywheel.position.set(0, 0.40, 0.90);
+flywheel.position.set(0, 0.62, 0.95);
 rowerGroup.add(flywheel);
-const RIM = glossy({ color: 0x141518, roughness: 0.5, clearcoat: 0.3, side: THREE.DoubleSide });
-mesh(new THREE.CylinderGeometry(0.265, 0.265, 0.19, 56, 1, true), RIM, 0, 0, 0, flywheel).rotation.z = Math.PI / 2;
-for (const x of [-0.095, 0.095]) {
-  const face = mesh(new THREE.RingGeometry(0.19, 0.265, 56), RIM, x, 0, 0, flywheel);
-  face.rotation.y = Math.PI / 2;
-  mesh(new THREE.TorusGeometry(0.265, 0.012, 10, 56), BLACK, x, 0, 0, flywheel).rotation.y = Math.PI / 2;
-  mesh(new THREE.TorusGeometry(0.19, 0.008, 8, 48), BLACK, x, 0, 0, flywheel).rotation.y = Math.PI / 2;
-  for (let i = 0; i < 24; i++) {
-    const spoke = new THREE.Group(); spoke.rotation.x = i * Math.PI / 12; flywheel.add(spoke);
-    box(0.008, 0.11, 0.009, BLACK, x, 0.14, 0, spoke);
+const RIM = glossy({ color: 0x101113, roughness: 0.42, clearcoat: 0.4, side: THREE.DoubleSide });
+const holes = texture(64, 64, (c, w, h) => {
+  c.fillStyle = '#7d828a'; c.fillRect(0, 0, w, h);
+  c.fillStyle = '#2a2d31';
+  for (let x = 4; x < w; x += 8) for (let y = 4; y < h; y += 8) c.fillRect(x - 2, y - 2, 4, 4);
+}, 24, 1);
+const drum = (radius, width, x, material) =>
+  (mesh(new THREE.CylinderGeometry(radius, radius, width, 56, 1, true), material, x, 0, 0, flywheel).rotation.z = Math.PI / 2);
+drum(0.246, 0.082, 0, mat(0xffffff, 0.35, 0.6, { map: holes, side: THREE.DoubleSide }));
+const grille = texture(512, 512, (c, w) => {
+  c.strokeStyle = '#15161a'; c.translate(w / 2, w / 2);
+  c.lineWidth = 4;
+  for (let r = 70; r < w / 2; r += 17) { c.beginPath(); c.arc(0, 0, r, 0, 7); c.stroke(); }
+  for (let i = 0; i < 40; i++) {
+    c.rotate(Math.PI / 20);
+    c.beginPath(); c.moveTo(50, 0); c.lineTo(w / 2, 0); c.stroke();
   }
-  cylinder(0.095, 0.022, BLACK, x, 0, 0, flywheel).rotation.z = Math.PI / 2;   // round side cover
-  cylinder(0.028, 0.032, GREY, x, 0, 0, flywheel).rotation.z = Math.PI / 2;
+});
+const WIRE = mat(0xffffff, 0.45, 0.4, { map: grille, alphaTest: 0.4, side: THREE.DoubleSide });
+for (const side of [-1, 1]) {
+  const profile = [[0.258, 0.040], [0.262, 0.056], [0.256, 0.070], [0.236, 0.082], [0.208, 0.089], [0.180, 0.087], [0.168, 0.080]]
+    .map(([r, a]) => new THREE.Vector2(r, a));
+  mesh(new THREE.LatheGeometry(profile, 56), RIM, 0, 0, 0, flywheel).rotation.z = -side * Math.PI / 2;
+  const face = (geometry, material, x) => (mesh(geometry, material, side * x, 0, 0, flywheel).rotation.y = side * Math.PI / 2);
+  face(new THREE.TorusGeometry(0.256, 0.006, 8, 56), BLACK, 0.070);
+  face(new THREE.TorusGeometry(0.168, 0.010, 10, 48), BLACK, 0.082);
+  face(new THREE.CircleGeometry(0.166, 48), WIRE, 0.084);
+  cylinder(0.042, 0.014, BLACK, side * 0.087, 0, 0, flywheel).rotation.z = Math.PI / 2;    // centre badge (no logo)
+  cylinder(0.014, 0.018, mat(0xb5c62e, 0.4, 0), side * 0.087, 0, 0, flywheel).rotation.z = Math.PI / 2;
+  for (const angle of [0.9, 2.5, 4.3]) {
+    const lug = new THREE.Group(); lug.rotation.x = angle; flywheel.add(lug);
+    box(0.02, 0.035, 0.05, BLACK, side * 0.066, 0.262, 0, lug);
+  }
 }
 const fan = new THREE.Group();
 flywheel.add(fan);
 for (let i = 0; i < 12; i++) {
   const blade = new THREE.Group(); blade.rotation.x = i * Math.PI / 6; fan.add(blade);
-  box(0.12, 0.085, 0.012, STEEL, 0, 0.16, 0, blade);
+  box(0.08, 0.085, 0.012, STEEL, 0, 0.16, 0, blade);
 }
-cylinder(0.05, 0.19, STEEL, 0, 0, 0, flywheel).rotation.z = Math.PI / 2;
-box(0.03, 0.09, 0.05, GREY, 0.115, 0.14, 0.02, flywheel);     // damper lever
+cylinder(0.05, 0.11, STEEL, 0, 0, 0, flywheel).rotation.z = Math.PI / 2;
+box(0.022, 0.085, 0.05, BLACK, 0.092, 0.13, 0.17, flywheel);   // damper lever
+box(0.09, 0.16, 0.09, FRAME_PAINT, 0, 0.56, 0.80);              // beam to flywheel bracket
 
-// Chain guide at the front of the machine
-box(0.13, 0.10, 0.13, PAINT, 0, 0.53, 0.76);
-for (const x of [-0.035, 0.035]) cylinder(0.042, 0.014, BLACK, x, 0.53, 0.69).rotation.z = Math.PI / 2;
-cylinder(0.022, 0.06, STEEL, 0, 0.53, 0.69).rotation.z = Math.PI / 2;
+// Chain guide on top of the beam
+for (const x of [-0.022, 0.022]) box(0.008, 0.055, 0.075, BLACK, x, 0.565, 0.73);
+cylinder(0.022, 0.034, STEEL, 0, 0.555, 0.73).rotation.z = Math.PI / 2;
 
-// Jointed monitor arm and monitor
-beam([0, 0.60, 0.90], [0, 0.90, 0.96], 0.05, 0.035, PAINT);
-beam([0, 0.90, 0.96], [0, 1.02, 0.67], 0.05, 0.035, PAINT);
-for (const [y, z] of [[0.62, 0.90], [0.90, 0.96], [1.02, 0.67]]) cylinder(0.032, 0.075, BLACK, 0, y, z).rotation.z = Math.PI / 2;
+// Jointed monitor arm, monitor and device clip
+beam([0, 0.60, 0.74], [0, 0.73, 0.72], 0.045, 0.04, FRAME_PAINT);
+beam([0, 0.73, 0.72], [0, 0.99, 0.56], 0.04, 0.03, FRAME_PAINT);
+beam([0, 0.99, 0.56], [0, 1.07, 0.57], 0.04, 0.03, FRAME_PAINT);
+for (const [y, z] of [[0.73, 0.72], [0.99, 0.56]]) cylinder(0.028, 0.07, BLACK, 0, y, z).rotation.z = Math.PI / 2;
+box(0.20, 0.012, 0.035, BLACK, 0, 0.90, 0.60);                  // device holder
+for (const x of [-0.095, 0.095]) box(0.012, 0.04, 0.035, RUBBER, x, 0.92, 0.60);
 const monitor = new THREE.Group();
-monitor.position.set(0, 1.05, 0.64); monitor.rotation.x = 0.45; rowerGroup.add(monitor);
-box(0.17, 0.20, 0.06, BLACK, 0, 0, 0.008, monitor);
-const lcd = texture(256, 192, (c, w, h) => {
-  c.fillStyle = '#9fb59a'; c.fillRect(0, 0, w, h);
-  c.fillStyle = '#233024';
-  for (let i = 0; i < 4; i++) c.fillRect(20, 22 + i * 42, [200, 130, 170, 90][i], 16);
-});
-const screen = mesh(new THREE.PlaneGeometry(0.13, 0.10), mat(0xffffff, 0.2, 0, { map: lcd }), 0, 0.03, -0.0232, monitor);
+monitor.position.set(0, 1.12, 0.56); monitor.rotation.x = 0.35; rowerGroup.add(monitor);
+mesh(new RoundedBoxGeometry(0.15, 0.19, 0.05, 3, 0.022), BLACK, 0, 0, 0.006, monitor);
+box(0.13, 0.11, 0.006, GREY, 0, 0.028, -0.018, monitor);                                       // screen frame
+cylinder(0.016, 0.018, GREY, 0.081, -0.02, 0.006, monitor).rotation.z = Math.PI / 2;           // side knob
+box(0.09, 0.03, 0.02, BLACK, 0, -0.10, 0.012, monitor);                                        // cable socket
+const lcd = texture(256, 208, () => {});
+function drawScreen(rate) {   // only the stroke rate comes from the simulation
+  const c = lcd.image.getContext('2d');
+  c.fillStyle = '#9fb59a'; c.fillRect(0, 0, 256, 208);
+  c.fillStyle = c.strokeStyle = '#233024';
+  c.lineWidth = 2; c.textAlign = 'right';
+  for (const y of [52, 118, 162]) { c.beginPath(); c.moveTo(8, y); c.lineTo(248, y); c.stroke(); }
+  c.font = '700 40px monospace'; c.fillText('--:--', 240, 42);
+  c.font = '700 60px monospace'; c.fillText(`${rate}`, 190, 104);
+  c.font = '600 20px monospace'; c.fillText('s/m', 244, 104);
+  c.fillText('--:-- /500m', 244, 148); c.fillText('---- m', 244, 192);
+  lcd.needsUpdate = true;
+}
+drawScreen(28);
+const screen = mesh(new THREE.PlaneGeometry(0.115, 0.095), mat(0xffffff, 0.15, 0, { map: lcd }), 0, 0.028, -0.0195, monitor);
 screen.rotation.y = Math.PI;
-for (const x of [-0.04, 0, 0.04]) cylinder(0.011, 0.006, GREY, x, -0.065, -0.023, monitor).rotation.x = Math.PI / 2;
+for (const x of [-0.035, 0, 0.035]) cylinder(0.01, 0.006, GREY, x, -0.058, -0.019, monitor).rotation.x = Math.PI / 2;
 
 // Footplates, tilted so the sole rests on them
 const slope = new THREE.Vector2(Math.cos(PLATE * Math.PI / 180), Math.sin(PLATE * Math.PI / 180)); // (z, y)
@@ -310,34 +373,61 @@ for (const x of [-0.135, 0.135]) {
   box(0.15, 0.022, 0.36, BLACK, 0, -0.019, -0.02, plate);
   box(0.15, 0.05, 0.022, BLACK, 0, 0.005, -0.185, plate);     // heel cup
   for (const side of [-0.068, 0.068]) box(0.012, 0.035, 0.09, BLACK, side, -0.002, -0.135, plate);
-  for (let i = 0; i < 6; i++) box(0.11, 0.004, 0.012, RUBBER, 0, -0.007, -0.1 + i * 0.045, plate);  // tread
+  for (let i = 0; i < 17; i++) box(0.118, 0.004, 0.006, RUBBER, 0, -0.007, -0.15 + i * 0.017, plate);  // ribbed surface
   const strap = mesh(new THREE.TorusGeometry(0.066, 0.009, 8, 24, Math.PI), RUBBER, 0, -0.008, 0.075, plate);
-  strap.scale.set(1, 1.25, 1.8);
+  strap.scale.set(1, 1.25, 2.4);
   strap.rotation.x = Math.PI / 2;
+  box(0.092, 0.018, 0.11, BLACK, 0, -0.012, 0.205, plate);      // adjustable top piece
+  for (const dx of [-0.024, 0.024]) for (const dz of [0.18, 0.205, 0.23]) cylinder(0.0065, 0.003, GREY, dx, -0.002, dz, plate);
+  const side = Math.sign(x);
+  box(0.012, 0.028, 0.036, STEEL, side * 0.07, 0.035, 0.075, plate);    // buckle
+  box(0.008, 0.016, 0.05, RUBBER, side * 0.079, 0.012, 0.075, plate);   // loose strap end
 }
+const wedge = new THREE.Shape([[0.24, 0.17], [0.47, 0.285], [0.38, 0.33], [0.26, 0.24]].map(([z, y]) => new THREE.Vector2(z, y)));
+const block = mesh(new THREE.ExtrudeGeometry(wedge, { depth: 0.11, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 2 }), BLACK, 0.055, 0, 0);
+block.rotation.y = -Math.PI / 2;   // footplate housing under the beam
 tube([-0.19, 0.17, 0.33], [0.19, 0.17, 0.33], 0.018, BLACK);
 
 // Seat
 const seat = new THREE.Group();
 rowerGroup.add(seat);
-const pad = mesh(new THREE.SphereGeometry(0.5, 32, 16), BLACK, 0, SEAT_TOP - 0.022, 0, seat);
-pad.scale.set(0.32, 0.044, 0.24);
-box(0.10, 0.03, 0.16, GREY, 0, SEAT_TOP - 0.045, 0, seat);
-for (const x of [-0.045, 0.045]) for (const z of [-0.07, 0.07]) {
-  cylinder(0.018, 0.02, GREY, x, 0.315, z, seat).rotation.z = Math.PI / 2;
+const outline = new THREE.Shape();   // top view: wide at the back, narrow at the front
+outline.moveTo(-0.15, -0.10);
+outline.quadraticCurveTo(-0.16, -0.125, -0.11, -0.125);
+outline.lineTo(0.11, -0.125);
+outline.quadraticCurveTo(0.16, -0.125, 0.15, -0.085);
+outline.quadraticCurveTo(0.12, 0.02, 0.085, 0.105);
+outline.quadraticCurveTo(0.07, 0.125, 0.035, 0.125);
+outline.lineTo(-0.035, 0.125);
+outline.quadraticCurveTo(-0.07, 0.125, -0.085, 0.105);
+outline.quadraticCurveTo(-0.12, 0.02, -0.15, -0.10);
+const saddle = new THREE.ExtrudeGeometry(outline, { depth: 0.022, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.01, bevelSegments: 3, curveSegments: 16 });
+saddle.rotateX(Math.PI / 2);
+const corner = saddle.attributes.position;
+for (let i = 0; i < corner.count; i++) {   // raised rear edge and sides
+  const x = corner.getX(i), z = corner.getZ(i);
+  corner.setY(i, corner.getY(i) + 0.022 * Math.max(0, -z / 0.125) ** 3 + 0.35 * x * x);
+}
+saddle.computeVertexNormals();
+mesh(saddle, mat(0x454a52, 0.72, 0), 0, SEAT_TOP - 0.012, 0, seat);
+box(0.085, 0.022, 0.17, BLACK, 0, SEAT_TOP - 0.045, 0, seat);   // carriage
+for (const x of [-0.036, 0.036]) for (const z of [-0.065, 0.065]) {
+  cylinder(0.017, 0.012, mat(0xd8d8d2, 0.5, 0), x, 0.313, z, seat).rotation.z = Math.PI / 2;  // rollers
 }
 
 // Handle and chain
 const handle = new THREE.Group();
 rowerGroup.add(handle);
+const NAVY = mat(0x1b2942, 0.85, 0);
 cylinder(0.015, 0.26, BLACK, 0, 0, 0, handle).rotation.z = Math.PI / 2;
 for (const s of [-1, 1]) {
-  cylinder(0.019, 0.13, RUBBER, s * 0.19, 0, 0, handle).rotation.z = Math.PI / 2;    // grip
-  for (let i = 0; i < 4; i++) mesh(new THREE.TorusGeometry(0.019, 0.0025, 6, 18), RUBBER, s * (0.15 + i * 0.027), 0, 0, handle).rotation.y = Math.PI / 2;
-  cylinder(0.024, 0.016, BLACK, s * 0.263, 0, 0, handle).rotation.z = Math.PI / 2;   // end cap
+  cylinder(0.019, 0.12, NAVY, s * 0.19, 0, 0, handle).rotation.z = Math.PI / 2;       // grip
+  const tip = cylinder(0.018, 0.05, NAVY, s * 0.273, 0, -0.006, handle);              // angled end
+  tip.rotation.set(0, s * 0.25, Math.PI / 2);
+  cylinder(0.023, 0.014, BLACK, s * 0.135, 0, 0, handle).rotation.z = Math.PI / 2;    // collar
 }
-box(0.07, 0.034, 0.045, BLACK, 0, 0, 0.012, handle);
-box(0.02, 0.016, 0.02, STEEL, 0, 0, 0.042, handle);
+box(0.085, 0.04, 0.05, BLACK, 0, 0, 0.012, handle);
+box(0.02, 0.016, 0.03, STEEL, 0, 0, 0.048, handle);
 
 // Chain of separate links
 const PITCH = 0.0127, LINKS = 140;
@@ -621,8 +711,8 @@ function contact(width, depth, x, z, opacity) {
   m.renderOrder = -1;
   return m;
 }
-contact(0.75, 0.28, 0, -1.17, 0.8);                        // rear foot
-contact(0.95, 0.3, 0, 1.175, 0.8);                         // front foot
+contact(0.6, 0.22, 0, -1.17, 0.8);                        // rear foot
+contact(0.75, 0.24, 0, 1.15, 0.8);                         // front foot
 contact(0.45, 2.7, 0, -0.45, 0.45);                        // monorail
 contact(0.8, 1.0, 0, 0.82, 0.6);                           // flywheel and footplates
 const athleteShadow = contact(0.85, 0.85, 0, -0.5, 0.5);   // follows the seat
@@ -1210,6 +1300,7 @@ addEventListener('pointerdown', e => { if (!e.target.closest('#menu, #burger')) 
 for (const button of document.querySelectorAll('[data-spm]')) button.onclick = () => {
   const inDrive = u < DRIVE, done = inDrive ? u / DRIVE : (u - DRIVE) / (1 - DRIVE);
   spm = +button.dataset.spm;
+  drawScreen(spm);
   DRIVE = driveShare(spm);
   u = inDrive ? done * DRIVE : DRIVE + done * (1 - DRIVE);
   if (body) drawDiagram();
