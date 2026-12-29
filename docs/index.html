@@ -483,18 +483,35 @@ const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new TH
 // ---- Stroke dynamics ----
 // Sequence from coaching sources: drive = legs, body, arms; recovery = arms, body, legs; 1:2 ratio.
 // The exact start and end of each segment inside a phase are estimates.
-const DRIVE = 1 / 3;
+// Drive time in seconds by stroke rate. From Concept2 measurements (Cardoso et al., Sensors 2024, 24:5686):
+// 1.04 s at 20.4 spm, 0.95 s at 25.7, 0.87 s at 28.9, 0.70 s at 41.4; values here are interpolated.
+const DRIVE_SECONDS = { 20: 1.04, 28: 0.89, 34: 0.80 };
+const driveShare = rate => DRIVE_SECONDS[rate] * rate / 60;
+let DRIVE = driveShare(28);  // drive as a fraction of the whole stroke
+
+// R2: during the drive, speed follows the handle force curve (peak at 0.29 s of a 0.67 s drive in the
+// source study; the rest of the curve shape is an assumption). Position = accumulated force.
+const PEAK = 0.29 / 0.67;
+const force = d => Math.sin(Math.PI * Math.min(1, Math.max(0, d)) ** (Math.log(0.5) / Math.log(PEAK)));
+const WORK = [0];
+for (let i = 1; i <= 200; i++) WORK.push(WORK[i - 1] + force((i - 0.5) / 200));
+function drivePosition(t) {
+  const x = Math.min(1, Math.max(0, t)) * 200, i = Math.min(199, Math.floor(x));
+  return (WORK[i] + (WORK[i + 1] - WORK[i]) * (x - i)) / WORK[200];
+}
+// Drive: fitted to Kleshnev's findings (leg speed peaks at 22-32% of the drive; legs and trunk do most of
+// their work in the first two thirds; arms work mainly at the end). Exact limits are estimates.
 const TIMING = {  // [start, end] as a fraction of the phase
-  legs:  { drive: [0, 0.75], recovery: [0.40, 1] },
-  trunk: { drive: [0.30, 0.90], recovery: [0.15, 0.60] },
-  arms:  { drive: [0.55, 1], recovery: [0, 0.30] }
+  legs:  { drive: [0, 0.70], recovery: [0.35, 1] },
+  trunk: { drive: [0.15, 0.80], recovery: [0.12, 0.52] },
+  arms:  { drive: [0.48, 1], recovery: [0, 0.26] }
 };
 const LEAN = { catch: 25, finish: -26 };  // trunk from vertical, + = toward the flywheel
 
 const smooth = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
 // 0 = catch position, 1 = finish position
 function progress(segment, u) {
-  if (u < DRIVE) { const [a, b] = TIMING[segment].drive; return smooth((u / DRIVE - a) / (b - a)); }
+  if (u < DRIVE) { const [a, b] = TIMING[segment].drive; return drivePosition((u / DRIVE - a) / (b - a)); }
   const [a, b] = TIMING[segment].recovery;
   return 1 - smooth(((u - DRIVE) / (1 - DRIVE) - a) / (b - a));
 }
@@ -511,14 +528,14 @@ function measure() {
   const size = {
     hipX: Math.abs(hip.x), thigh: hip.distanceTo(knee), shin: knee.distanceTo(ankle),
     upper: shoulder.distanceTo(elbow), fore: elbow.distanceTo(wrist), ankleHeight: h, ball: b,
-    trunk: shoulder.y - hip.y
+    trunk: shoulder.y - hip.y, line: Math.atan2(shoulder.z - hip.z, shoulder.y - hip.y)
   };
   // Seat travel: from vertical shins (catch) to almost straight legs (finish)
   const flat = ankleAt(size, p);
   const dy = HIP_Y - flat.y;
   const raised = ankleAt(size, (-PLATE + 25) * Math.PI / 180);  // heels up at the catch
   const atCatch = raised.z - Math.sqrt(size.thigh ** 2 - (raised.y + size.shin - HIP_Y) ** 2);
-  const d = Math.sqrt(size.thigh ** 2 + size.shin ** 2 - 2 * size.thigh * size.shin * Math.cos(170 * Math.PI / 180));
+  const d = Math.sqrt(size.thigh ** 2 + size.shin ** 2 - 2 * size.thigh * size.shin * Math.cos(163 * Math.PI / 180));
   size.seatCatch = atCatch;
   size.seatFinish = flat.z - Math.sqrt(d * d - dy * dy);
   return size;
@@ -558,16 +575,20 @@ function limb(upper, lower, end, target, l1, l2, pole) {
 }
 
 // Place a hand: fingers forward, palm down
-function grip(side, s) {
+function grip(side, s, effort) {
   const b = bones[side + 'Hand'];
+  const forearm = b.node.getWorldPosition(vec(0, 0, 0)).sub(bones[side + 'ForeArm'].node.getWorldPosition(vec(0, 0, 0))).normalize();
+  const dir = forearm.multiplyScalar(0.6).add(vec(0, -0.1, 0.4)).normalize();
+  const up = vec(0, 1, 0).addScaledVector(dir, -dir.y).normalize();
   const basis = (dir, normal) => new THREE.Quaternion().setFromRotationMatrix(
     new THREE.Matrix4().makeBasis(dir, normal, vec(0, 0, 0).crossVectors(dir, normal)));
   const rest = basis(vec(s, 0, 0), vec(0, 1, 0));
-  const target = basis(vec(0, -0.25, 1).normalize(), vec(0, 1, 0.25).normalize());
+  const target = basis(dir, up);
   setWorld(b.node, target.multiply(rest.invert()).multiply(b.world));
   for (const finger of ['Index', 'Middle', 'Ring', 'Pinky']) {
-    for (const n of [1, 2, 3]) pose(`${side}Hand${finger}${n}`, [Z, -s * [55, 70, 55][n - 1]]);
+    for (const n of [1, 2, 3]) pose(`${side}Hand${finger}${n}`, [Z, -s * [55, 70, 55][n - 1] * (0.9 + 0.1 * effort)]);
   }
+  return { dir, up };
 }
 
 // Whole body and machine at point u of the stroke (0 = catch, 1/3 = finish)
@@ -577,10 +598,25 @@ function animate(u) {
   const lean = LEAN.catch + (LEAN.finish - LEAN.catch) * T;
   const hipZ = body.seatCatch + (body.seatFinish - body.seatCatch) * L;
 
-  pose('Hips', [X, lean * 0.85]);
-  pose('Spine1', [X, lean * 0.15]);
-  pose('Neck', [X, -lean * 0.5]);
-  pose('Head', [X, -lean * 0.3]);
+  // Pelvis rocks less than the trunk at the catch and slightly more at the finish, so the back curves
+  const pelvis = 9 + (-30 - 9) * T;
+  const breath = Math.sin(2 * Math.PI * u);  // one breath per stroke (an assumption)
+  pose('Hips', [X, pelvis]);
+  let bend = lean - pelvis;
+  const midOf = (a, b) => bones[a].node.getWorldPosition(vec(0, 0, 0)).add(bones[b].node.getWorldPosition(vec(0, 0, 0))).multiplyScalar(0.5);
+  for (let pass = 0; pass < 3; pass++) {  // adjust the spine until hip-to-shoulder matches the trunk angle
+    pose('Spine', [X, bend * 0.3]);
+    pose('Spine1', [X, bend * 0.4]);
+    pose('Spine2', [X, bend * 0.3]);
+    model.updateMatrixWorld(true);
+    const trunk = midOf('LeftArm', 'RightArm').sub(midOf('LeftUpLeg', 'RightUpLeg'));
+    bend += lean - THREE.MathUtils.radToDeg(Math.atan2(trunk.z, trunk.y) - body.line);
+  }
+  // Shoulders: reaching forward at the catch (about 14 degrees), pulled back at the finish
+  const protraction = 14 - 29 * (0.3 * T + 0.7 * A);
+  for (const [side, s] of [['Left', 1], ['Right', -1]]) pose(side + 'Shoulder', [Y, -s * protraction], [Z, s * 1.5 * breath]);
+  pose('Neck', [X, -lean * 0.5 + 1.5 * breath]);
+  pose('Head', [X, -lean * 0.3 + 2 * A - 1]);
   model.updateMatrixWorld(true);
   const middle = bones.LeftUpLeg.node.getWorldPosition(vec(0, 0, 0))
     .add(bones.RightUpLeg.node.getWorldPosition(vec(0, 0, 0))).multiplyScalar(0.5);
@@ -605,13 +641,14 @@ function animate(u) {
   const a = lean * Math.PI / 180;
   const ribs = vec(0, HIP_Y + body.trunk * 0.62 * Math.cos(a), hipZ + body.trunk * 0.62 * Math.sin(a) + 0.20);
   const wrist = straight.clone().lerp(ribs, A);
-  let elbow;
+  let elbow, hand;
+  const effort = u < DRIVE ? Math.sin(Math.PI * u / DRIVE) : 0;
   for (const [side, s] of [['Left', 1], ['Right', -1]]) {
     elbow = limb(side + 'Arm', side + 'ForeArm', side + 'Hand', wrist.clone().setX(s * 0.19), body.upper, body.fore, vec(s * 0.7, -0.5, -0.6));
-    grip(side, s);
+    hand = grip(side, s, effort);
   }
 
-  handle.position.set(0, wrist.y - 0.025, wrist.z + 0.065);
+  handle.position.copy(wrist).addScaledVector(hand.dir, 0.065).addScaledVector(hand.up, -0.025).setX(0);
   const run = OUTLET.clone().sub(handle.position);
   chain.scale.y = run.length();
   chain.position.copy(handle.position).addScaledVector(run, 0.5);
@@ -621,7 +658,7 @@ function animate(u) {
   const angle = (p, q, r) => Math.round(THREE.MathUtils.radToDeg(p.clone().sub(q).angleTo(r.clone().sub(q))));
   const at = n => bones[n].node.getWorldPosition(vec(0, 0, 0));
   last = {
-    L, T, A, lean, hipZ, wrist, handle: handle.position.z,
+    L, T, A, lean, hipZ, wrist, handle: handle.position.z, chain: handle.position.distanceTo(OUTLET),
     knee: angle(at('RightUpLeg'), at('RightLeg'), at('RightFoot')),
     hip: angle(at('RightArm'), at('RightUpLeg'), at('RightLeg')),
     elbow: angle(at('RightArm'), at('RightForeArm'), at('RightHand')),
@@ -641,7 +678,7 @@ function drawDiagram() {
   const samples = Array.from({ length: 101 }, (_, i) => i / 100);
   const text = (tx, ty, t, extra = '') => `<text x="${tx}" y="${ty}" ${extra}>${t}</text>`;
   let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} 600" style="width:100%;max-height:calc(100vh - 70px);background:#171a20;border-radius:8px;font:13px system-ui,sans-serif" fill="#fff">`;
-  out += text(20, 26, 'Indoor rowing stroke on a RowErg', 'style="font-size:17px;font-weight:600"');
+  out += text(20, 26, `Indoor rowing stroke on a RowErg · ${spm} spm`, 'style="font-size:17px;font-weight:600"');
 
   // Four positions, drawn from the 3D pose seen from the side
   const at = n => bones[n].node.getWorldPosition(vec(0, 0, 0));
@@ -664,7 +701,7 @@ function drawDiagram() {
 
   // Phase bands and segment curves
   const band = (y, h) => `<rect x="${x(0)}" y="${y}" width="${x(DRIVE) - x(0)}" height="${h}" fill="#ffffff" opacity="0.07"/>`;
-  out += band(262, 300) + text(x(DRIVE / 2), 276, 'DRIVE (1/3)', 'text-anchor="middle"') + text(x((1 + DRIVE) / 2), 276, 'RECOVERY (2/3)', 'text-anchor="middle"');
+  out += band(262, 300) + text(x(DRIVE / 2), 276, `DRIVE ${DRIVE_SECONDS[spm].toFixed(2)} s`, 'text-anchor="middle"') + text(x((1 + DRIVE) / 2), 276, `RECOVERY ${(60 / spm - DRIVE_SECONDS[spm]).toFixed(2)} s`, 'text-anchor="middle"');
   out += text(20, 292, 'Segment position: 0 = catch, 100% = finish', 'fill="#a0aec0"');
   const curve = (f, y0, h, color) => `<polyline fill="none" stroke="${color}" stroke-width="2.5" points="${samples.map(u => `${x(u)},${(y0 - f(u) * h).toFixed(1)}`).join(' ')}"/>`;
   Object.entries(colors).forEach(([k, color], i) => {
@@ -677,10 +714,9 @@ function drawDiagram() {
   const hi = Math.max(...travel), lo = Math.min(...travel);
   out += text(20, 436, `Handle travel: ${(hi - lo).toFixed(2)} m (this model)`, 'fill="#a0aec0"');
   out += curve(u => (hi - travel[Math.round(u * 100)]) / (hi - lo), 488, 45, '#90cdf4');
-  // Handle force: peak at 0.29 s of a 0.67 s drive
-  const peak = 0.29 / 0.67, k = Math.log(0.5) / Math.log(peak);
-  out += text(20, 510, 'Handle force (shape is illustrative; peak at 0.29 s of a 0.67 s drive)', 'fill="#a0aec0"');
-  out += curve(u => u < DRIVE ? Math.sin(Math.PI * (u / DRIVE) ** k) : 0, 558, 38, '#d6bcfa');
+  // Handle force: the same curve that sets the speed of the drive
+  out += text(20, 510, `Handle force (shape is illustrative; peak at ${Math.round(PEAK * 100)}% of the drive)`, 'fill="#a0aec0"');
+  out += curve(u => u < DRIVE ? force(u / DRIVE) : 0, 558, 38, '#d6bcfa');
   out += `<line class="now" x1="${left}" x2="${left}" y1="282" y2="562" stroke="#fff" stroke-dasharray="4 4"/>`;
   out += text(20, 586, 'Catch') + `<line x1="${x(DRIVE)}" x2="${x(DRIVE)}" y1="282" y2="562" stroke="#718096"/>` + text(x(DRIVE), 586, 'Finish', 'text-anchor="middle"') + text(x(1), 586, 'Catch', 'text-anchor="end"');
   document.getElementById('diagram').innerHTML = out + '</svg>';
@@ -755,12 +791,19 @@ addEventListener('resize', () => {
 });
 
 let spm = 28, u = 0;
+// Flywheel inertia 0.1001 kg m2, drag factor 120, 14-tooth sprocket of 1/4" chain (Concept2 forum values)
+const INERTIA = 0.1001, DRAG = 120e-6, SPROCKET = 14 * 0.00635 / (2 * Math.PI);
+let omega = 0, chainOut = null;  // flywheel speed (rad/s), chain length last frame
 const menu = document.getElementById('menu'), burger = document.getElementById('burger');
 const openMenu = open => { menu.hidden = !open; burger.setAttribute('aria-expanded', open); };
 burger.onclick = () => openMenu(menu.hidden);
 addEventListener('pointerdown', e => { if (!e.target.closest('#menu, #burger')) openMenu(false); }, true);
 for (const button of document.querySelectorAll('[data-spm]')) button.onclick = () => {
+  const inDrive = u < DRIVE, done = inDrive ? u / DRIVE : (u - DRIVE) / (1 - DRIVE);
   spm = +button.dataset.spm;
+  DRIVE = driveShare(spm);
+  u = inDrive ? done * DRIVE : DRIVE + done * (1 - DRIVE);
+  if (body) drawDiagram();
   menu.querySelectorAll('[data-spm]').forEach(b => b.classList.toggle('on', b === button));
   openMenu(false);
 };
@@ -786,7 +829,13 @@ renderer.setAnimationLoop(() => {
   u = window.frozen ?? (u + dt * spm / 60) % 1;
   if (model) {
     animate(u);
-    fan.rotation.x += dt * (u < DRIVE ? 14 + 26 * smooth(u / DRIVE) : 40 - 24 * (u - DRIVE) / (1 - DRIVE));
+    if (dt > 0) {
+      const pull = chainOut === null ? 0 : (last.chain - chainOut) / dt / SPROCKET;  // speed of the sprocket
+      omega = Math.max(pull, omega - DRAG / INERTIA * omega * omega * dt, 0);
+      chainOut = last.chain;
+    }
+    fan.rotation.x += omega * dt * 0.1;  // shown at 1/10 speed so the blades can be seen
+    last.omega = omega;
     const x = 70 + u * 630;
     panel.querySelector('.now')?.setAttribute('x1', x);
     panel.querySelector('.now')?.setAttribute('x2', x);
