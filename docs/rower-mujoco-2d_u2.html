@@ -300,23 +300,33 @@ plot.onpointermove = plot.onpointerdown = e => {
 plot.onpointerleave = () => pick = null;
 list.onchange = () => drawPlot();
 
+const BALL = [0.40, 0.27], PLATE = Math.PI / 4;  // toe joint (z, y) on the footplate, plate angle
+const FOOT = 0.104, TOES = 0.057;                  // m: ankle to toe joint, toes
+let feet = null;
+
 // ---- Manual pose: the feet stay on the footplate, so the knee angle also sets the seat and the hip
-const SLIDERS = { Knee: [47, 178, 90], Trunk: [60, 135, 90], Shoulder: [-60, 100, 60], Elbow: [80, 180, 150] };  // min, max, start
+const SLIDERS = { Knee: [47, 178, 90], Trunk: [60, 135, 90], Shoulder: [-60, 100, 60], Elbow: [80, 180, 150], 'Heel lift': [0, 25, 0] };  // min, max, start
 const sliders = document.getElementById('sliders');
 for (const [name, [min, max, value]] of Object.entries(SLIDERS))
-  sliders.insertAdjacentHTML('beforeend', `<label>${name}<input type="range" id="m${name}" min="${min}" max="${max}" value="${value}"><span></span></label>`);
+  sliders.insertAdjacentHTML('beforeend', `<label>${name}<input type="range" id="m${name.split(' ')[0]}" min="${min}" max="${max}" value="${value}"><span></span></label>`);
 
 function pose() {
   const L = ref.L, value = {};
   for (const name in SLIDERS) {
-    const input = document.getElementById('m' + name);
+    const input = document.getElementById('m' + name.split(' ')[0]);
     value[name] = +input.value / deg;
     input.nextElementSibling.textContent = input.value + '°';
   }
+  // Foot: straight from the ankle to the toe joint; the toes stay flat on the footplate
+  const back = Math.PI + PLATE - value['Heel lift'];
+  const ankle = [BALL[0] + FOOT * Math.cos(back), BALL[1] + FOOT * Math.sin(back)];
   const d = Math.sqrt(L.thigh ** 2 + L.shin ** 2 - 2 * L.thigh * L.shin * Math.cos(value.Knee));  // hip to ankle
-  const dy = L.hipY - L.ankle[1], seat = L.ankle[0] - Math.sqrt(Math.max(0, d * d - dy * dy));
-  const thigh = Math.atan2(-dy, L.ankle[0] - seat) + Math.acos(Math.min(1, (L.thigh ** 2 + d * d - L.shin ** 2) / (2 * L.thigh * d)));
-  const shin = Math.atan2(L.ankle[1] - L.hipY - L.thigh * Math.sin(thigh), L.ankle[0] - seat - L.thigh * Math.cos(thigh));
+  const dy = L.hipY - ankle[1], seat = ankle[0] - Math.sqrt(Math.max(0, d * d - dy * dy));
+  const thigh = Math.atan2(-dy, ankle[0] - seat) + Math.acos(Math.min(1, (L.thigh ** 2 + d * d - L.shin ** 2) / (2 * L.thigh * d)));
+  const shin = Math.atan2(ankle[1] - L.hipY - L.thigh * Math.sin(thigh), ankle[0] - seat - L.thigh * Math.cos(thigh));
+  // Ankle angle: between the shin and the foot
+  const toKnee = shin + Math.PI, toToes = back - Math.PI;
+  feet = { ankle, ankleAngle: Math.abs(turn(toKnee - toToes)) * deg, toeAngle: value['Heel lift'] * deg };
   return [seat, value.Trunk, value.Shoulder - Math.PI, Math.PI - value.Elbow, thigh, turn(shin - thigh)];
 }
 
@@ -370,7 +380,15 @@ function draw(q, tension) {
   ctx.fillStyle = '#e2e8f0';
   ctx.beginPath(); ctx.arc(X(hand[0]), Y(hand[1]), 9, 0, 7); ctx.fill();             // handle, seen from its end
   ctx.globalAlpha = 1;
-  line('#718096', 8, [L.ankle[0] - 0.05, L.ankle[1] - 0.08], [L.ankle[0] + 0.07, L.ankle[1] + 0.06]);  // footplate
+  const along = d => [BALL[0] + d * Math.cos(PLATE), BALL[1] + d * Math.sin(PLATE)];
+  if (mode === 'manual') {
+    const under = p => [p[0] + 8 / S * Math.sin(PLATE), p[1] - 8 / S * Math.cos(PLATE)];  // plate just below the foot
+    line('#718096', 8, under(along(-0.21)), under(along(0.11)));                  // footplate
+    line('#9f7aea', 9, feet.ankle, BALL);                                           // foot
+    line('#f687b3', 9, BALL, along(TOES));                           // toes
+    ctx.fillStyle = '#fff';
+    for (const p of [feet.ankle, BALL]) { ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), 6, 0, 7); ctx.fill(); }
+  } else line('#718096', 8, [L.ankle[0] - 0.05, L.ankle[1] - 0.08], [L.ankle[0] + 0.07, L.ankle[1] + 0.06]);  // footplate
   // The angle of the selected joint
   const seat = [hip[0] + 1, hip[1]];  // along the seat, toward the flywheel
   const seatLine = p => [p[0] + 1, p[1]];  // horizontal, toward the flywheel
@@ -394,7 +412,8 @@ function frame(now) {
   if (mode === 'manual') {
     const q = pose();
     draw(q, 0);
-    out.textContent = 'Manual pose (no forces)\n' + Object.keys(JOINTS).map(n => `${n} ${JOINTS[n][0](q).toFixed(0)}°`).join(', ');
+    out.textContent = 'Manual pose (no forces)\n' + Object.keys(JOINTS).map(n => `${n} ${JOINTS[n][0](q).toFixed(0)}°`).join(', ') +
+      `, Ankle ${feet.ankleAngle.toFixed(0)}°, Toe joint ${feet.toeAngle.toFixed(0)}°`;
   } else if (mode === 'a1') {
     time = (time + dt) % ref.period;
     const i = Math.floor(time / ref.period * ref.q.length) % ref.q.length, t = ref.torque[i];
