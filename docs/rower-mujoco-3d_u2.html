@@ -16,7 +16,7 @@
   section { margin-top: 16px; border-top: 1px solid #3a4150; }
   h2 { font-size: 16px; }
   #plot svg { display: block; width: 100%; height: auto; fill: #fff; font: 12px system-ui, sans-serif; touch-action: pan-y; }
-  #sliders[hidden], #plot[hidden], #note[hidden] { display: none; }
+  #sliders[hidden], #plot[hidden], #note[hidden], #fly[hidden] { display: none; }
   #sliders label { display: grid; grid-template-columns: 80px 1fr 48px; gap: 8px; align-items: center; margin-top: 10px; }
   pre { font: 13px ui-monospace, monospace; white-space: pre-wrap; }
 </style>
@@ -25,12 +25,13 @@
 <main>
   <div><button data-mode="a1">Inverse</button><button data-mode="a2">Forward</button><button data-mode="manual" class="on">Manual</button></div>
   <div><button data-spm="20">20 spm</button><button data-spm="28" class="on">28 spm</button><button data-spm="34">34 spm</button></div>
+  <div id="fly" hidden><button data-fly="formula" class="on">Flywheel: formula</button><button data-fly="model">Flywheel: model</button></div>
   <div id="view"><canvas></canvas><div id="label"></div></div>
   <div id="sliders" hidden></div>
   <pre id="out">Loading MuJoCo...</pre>
   <section>
-    <h2>Joint angle vs time</h2>
-    <label>Joint <select id="joint"></select></label>
+    <h2>Force and joint angles vs time</h2>
+    <label>Graph <select id="joint"></select></label>
     <div id="plot"></div>
     <p id="note"></p>
   </section>
@@ -93,7 +94,7 @@ function reference(samples) {
 const HANDLE_MASS = 0.6;  // kg, assumed
 
 // Segment masses and centres: de Leva (1996) proportions, rounded; both arms and legs combined
-function xml(L, closed) {
+function xml(L, closed, wheel) {  // wheel: the flywheel is a MuJoCo body and the chain turns it
   const m = f => (f * ROWER_MASS).toFixed(3);
   const body = (name, pos, joint, mass, com, length, inner) => `
     <body name="${name}" pos="${pos} 0 0">${joint}
@@ -120,9 +121,15 @@ function xml(L, closed) {
       ${body('trunk', 0, hinge('trunk'), trunkMass, trunkCom, L.trunk, arm)}
       ${leg}
     </body>
+    ${wheel ? `<body name="wheel" pos="0.92 0 0.45">
+      <joint name="wheel" type="hinge" axis="0 -1 0"/>
+      <inertial pos="0 0 0" mass="5" diaginertia="0.06 ${FLY_I} 0.06"/>
+    </body>` : ''}
   </worldbody>
-  ${closed ? '<equality><connect site1="foot" site2="plate" solref="0.005 1" solimp="0.99 0.999 0.001"/></equality>' : ''}
-  <tendon><spatial name="chain"><site site="handle"/><site site="outlet"/></spatial></tendon>
+  ${closed ? `<equality><connect site1="foot" site2="plate" solref="0.005 1" solimp="0.99 0.999 0.001"/>
+    ${wheel ? '<tendon tendon1="chain" tendon2="sprocket" solref="0.05 1" solimp="0.99 0.999 0.001"/>' : ''}</equality>` : ''}
+  <tendon><spatial name="chain"><site site="handle"/><site site="outlet"/></spatial>
+    ${wheel ? `<fixed name="sprocket"><joint joint="wheel" coef="${FLY_R}"/></fixed>` : ''}</tendon>
   <actuator><motor name="chain" tendon="chain"/></actuator>
 </mujoco>`;
 }
@@ -147,7 +154,7 @@ function makeModel(mujoco, text) {
 }
 
 // A+1: inverse dynamics. Joint torques needed to produce the mannequin's motion
-function inverse(mujoco, samples, spm) {
+function inverse(mujoco, samples, spm, wheel) {
   const { L, q } = reference(samples), n = q.length, period = 60 / spm, dt = period / n;
   // Smooth a little before differentiating
   const at = (i, j) => q[(i + n) % n][j];
@@ -165,6 +172,18 @@ function inverse(mujoco, samples, spm) {
     const next = Math.max(pull, free);
     tension[i] = Math.max(0, FLY_I * (next - free) / dt) / FLY_R;
     omega[i] = w = next;
+  }
+  if (wheel) {  // same flywheel motion; MuJoCo inverse dynamics gives the torque on the wheel body
+    const fw = makeModel(mujoco, xml(L, false, true));
+    for (let i = 0; i < n; i++) {
+      const before = omega[(i + n - 1) % n];
+      fw.data.qpos.set(sq[i]); fw.data.qvel.set([...qv[i], before]);
+      mujoco.mj_forward(fw.model, fw.data);
+      fw.data.qacc.set([...qa[i], (omega[i] - before) / dt]);
+      mujoco.mj_inverse(fw.model, fw.data);
+      tension[i] = Math.max(0, fw.data.qfrc_inverse[6] + FLY_K * before * before) / FLY_R;  // plus air drag
+    }
+    fw.data.delete(); fw.model.delete();
   }
   const power = meanOf(omega.map(v => FLY_K * v ** 3));
 
@@ -194,12 +213,31 @@ function inverse(mujoco, samples, spm) {
 }
 
 // A+2: forward dynamics. Joint motors follow the motion, helped by the A+1 torques; MuJoCo moves the body
-function forward(mujoco, ref) {
+function forward(mujoco, ref, wheel) {
   const { L, period } = ref, n = ref.q.length;
-  const { model, data } = makeModel(mujoco, xml(L, true));
+  const { model, data } = makeModel(mujoco, xml(L, true, wheel));
   const dt = model.opt.timestep;
   data.qpos.set(ref.q[0]); data.qvel.set(ref.qv[0]);
+  if (wheel) { data.qvel[6] = ref.omega[0]; data.eq_active[1] = 0; }
   mujoco.mj_forward(model, data);
+  let engaged = false;  // clutch of the MuJoCo flywheel
+  // One MuJoCo step with the flywheel in the model: the chain force comes out of the constraint solver
+  function stepWheel(tau) {
+    const w = data.qvel[6];
+    if (!engaged && data.ten_velocity[0] >= FLY_R * w) {  // chain catches up with the flywheel: the clutch engages
+      model.eq_data[model.eq_data.length / 2] = data.ten_length[0] - model.tendon_length0[0] - FLY_R * data.qpos[6];
+      engaged = true;
+    }
+    data.eq_active[1] = engaged ? 1 : 0;
+    data.qfrc_applied.set([...tau, -FLY_K * w * Math.abs(w)]);  // air drag on the flywheel
+    mujoco.mj_forward(model, data);
+    let T = 0;
+    if (engaged) for (let k = 0; k < data.efc_id.length; k++)
+      if (data.efc_type[k] === 0 && data.efc_id[k] === 1) T = -data.efc_force[k];
+    if (engaged && T < 0) { engaged = false; data.eq_active[1] = 0; T = 0; }  // the chain cannot push
+    mujoco.mj_step(model, data);
+    return T;
+  }
   const gains = { hip: [1800, 160], knee: [1500, 120], shoulder: [400, 30], elbow: [250, 15] };
   let time = 0, omega = ref.omega[0], energy = 0, error = 0, steps = 0, stroke = 0;
   const lerp = (list, i, f) => list[i] * (1 - f) + list[(i + 1) % n] * f;
@@ -216,21 +254,27 @@ function forward(mujoco, ref) {
         u[k] = lerp(ref.torque.map(t => t[k]), i, f) + gains[k][0] * (rel[k](qr) - rel[k](q)) + gains[k][1] * (rel[k](vr) - rel[k](v));
       }
       const tau = [0, -u.hip, u.shoulder, u.elbow, u.hip, u.knee];
+      let T;
+      if (wheel) {
+        T = stepWheel(tau);
+        omega = data.qvel[6];
+      } else {
       // Chain tension that keeps chain and flywheel together during this step (zero if the clutch is free)
-      data.qfrc_applied.set(tau);
-      data.ctrl[0] = 0;
-      mujoco.mj_forward(model, data);
-      const acc0 = Array.from(data.qacc);
-      data.ctrl[0] = -100;
-      mujoco.mj_forward(model, data);
-      const g = Array.from(data.qfrc_actuator, f => -f / 100);   // chain length change per unit of each coordinate
-      const give = g.reduce((a, gj, j) => a + gj * (acc0[j] - data.qacc[j]), 0) / 100;   // m/s2 per newton
-      const speed = g.reduce((a, gj, j) => a + gj * (v[j] + dt * acc0[j]), 0);
-      const free = omega - dt * FLY_K / FLY_I * omega * omega;
-      const T = Math.max(0, (speed - FLY_R * free) / (dt * (give + FLY_R * FLY_R / FLY_I)));
-      omega = free + dt * T * FLY_R / FLY_I;
-      data.ctrl[0] = -T;
-      mujoco.mj_step(model, data);
+        data.qfrc_applied.set(tau);
+        data.ctrl[0] = 0;
+        mujoco.mj_forward(model, data);
+        const acc0 = Array.from(data.qacc);
+        data.ctrl[0] = -100;
+        mujoco.mj_forward(model, data);
+        const g = Array.from(data.qfrc_actuator, f => -f / 100);   // chain length change per unit of each coordinate
+        const give = g.reduce((a, gj, j) => a + gj * (acc0[j] - data.qacc[j]), 0) / 100;   // m/s2 per newton
+        const speed = g.reduce((a, gj, j) => a + gj * (v[j] + dt * acc0[j]), 0);
+        const free = omega - dt * FLY_K / FLY_I * omega * omega;
+        T = Math.max(0, (speed - FLY_R * free) / (dt * (give + FLY_R * FLY_R / FLY_I)));
+        omega = free + dt * T * FLY_R / FLY_I;
+        data.ctrl[0] = -T;
+        mujoco.mj_step(model, data);
+      }
       sim.omega = omega; sim.tension = T;
       energy += FLY_K * omega ** 3 * dt;
       error += [1, 2, 3, 4, 5].reduce((a, j) => a + (data.qpos[j] - qr[j]) ** 2, 0) / 5;
@@ -254,7 +298,7 @@ return { inverse, forward, points, ROWER_MASS };
 })();
 
 const canvas = document.querySelector('canvas'), out = document.getElementById('out');
-let mujoco, mode = 'manual', spm = 28, ref = null, sim = null, time = 0;
+let mujoco, mode = 'manual', spm = 28, fly = 'formula', ref = null, sim = null, time = 0;
 
 const deg = 180 / Math.PI, turn = a => Math.atan2(Math.sin(a), Math.cos(a));
 // q = [seat, trunk, shoulder, elbow, thigh, knee]
@@ -269,27 +313,37 @@ const JOINTS = {
 };
 const list = document.getElementById('joint'), plot = document.getElementById('plot');
 for (const name in JOINTS) list.add(new Option(name, name));
+list.add(new Option('Force', 'Force'), 0);  // chain force vs time; default in Inverse and Forward
 list.value = 'Hip';
+let seenForce = [];                         // simulated chain force of the last stroke
 let seen = [], scale = null, pick = null;  // simulated angles of the last stroke, plot scales, touched time
 
+// Measured handle force, men on a static Concept2 at 28.4 spm (traced from Benson et al. 2011, Figure 2,
+// J Sports Sci Med 10:267). Only for comparison: the simulation never reads it.
+const MEASURED = { spm: 28, seconds: 0.65, spread: 0.122, percent: [0,5,10,15,20,27,33,40,45,50,55,60,70,80,90,95,100],
+  newtons: [50,190,370,500,610,720,790,832,840,828,795,740,575,420,250,155,60] };
 function drawPlot() {
-  const [angle, meaning] = JOINTS[list.value], n = ref.q.length, T = ref.period;
-  const target = ref.q.map(angle), got = seen.map(q => q && angle(q));
-  const all = target.concat(got.filter(v => v !== undefined));
-  const lo = Math.floor(Math.min(...all) / 20) * 20, hi = Math.max(Math.ceil(Math.max(...all) / 20) * 20, lo + 20);
-  const x = t => 44 + t / T * 424, y = v => 216 - (v - lo) / (hi - lo) * 200;
-  scale = { x, y, T, target, got };
+  const force = list.value === 'Force', n = ref.q.length, T = ref.period, unit = force ? ' N' : '°';
+  const [angle, meaning] = force ? [null, 'Force of the chain on the flywheel. ' + (fly === 'model' ? 'Calculated by MuJoCo (flywheel in the model).' : 'Calculated by the formula; input to the MuJoCo model.')] : JOINTS[list.value];
+  const target = force ? ref.tension : ref.q.map(angle), got = force ? seenForce : seen.map(q => q && angle(q));
+  const measured = force && spm === 28 ? MEASURED.percent.map((p, i) => [p / 100 * MEASURED.seconds, MEASURED.newtons[i]]) : null;
+  const all = target.concat(got.filter(v => v !== undefined), measured ? MEASURED.newtons : []);
+  const round = force ? 500 : 20;
+  const lo = Math.floor(Math.min(...all) / round) * round, hi = Math.max(Math.ceil(Math.max(...all) / round) * round, lo + round);
+  const x = t => 52 + t / T * 416, y = v => 216 - (v - lo) / (hi - lo) * 200;
+  scale = { x, y, T, target, got, unit };
   let svg = '<svg viewBox="0 0 480 250">';
-  const step = hi - lo > 100 ? 40 : 20;
-  for (let v = lo; v <= hi; v += step) svg += `<line x1="44" x2="468" y1="${y(v)}" y2="${y(v)}" stroke="#fff" opacity=".15"/><text x="38" y="${y(v) + 4}" text-anchor="end" opacity=".7">${v}°</text>`;
+  const step = force ? (hi > 3000 ? 1000 : 500) : hi - lo > 100 ? 40 : 20;
+  for (let v = lo; v <= hi; v += step) svg += `<line x1="52" x2="468" y1="${y(v)}" y2="${y(v)}" stroke="#fff" opacity=".15"/><text x="46" y="${y(v) + 4}" text-anchor="end" opacity=".7">${v}${unit}</text>`;
   for (let t = 0; t <= T; t += 0.5) svg += `<text x="${x(t)}" y="232" text-anchor="middle" opacity=".7">${t}</text>`;
   svg += '<text x="256" y="248" text-anchor="middle" opacity=".7">time from catch (s)</text>';
   const path = values => values.map((v, i) => v === undefined ? '' : `${values[i - 1] === undefined ? 'M' : 'L'}${x(i / n * T)} ${y(v)}`).join('');
   svg += mode === 'a2'
     ? `<path d="${path(target)}" fill="none" stroke="#a0aec0" stroke-width="2" stroke-dasharray="5 4"/><path d="${path(got)}" fill="none" stroke="#3987e5" stroke-width="2"/>`
     : `<path d="${path(target)}" fill="none" stroke="#3987e5" stroke-width="2"/>`;
+  if (measured) svg += `<path d="M${measured.map(([t, v]) => `${x(t)} ${y(v)}`).join('L')}" fill="none" stroke="#f6ad55" stroke-width="2"/>`;
   plot.innerHTML = svg + '<line id="now" y1="16" y2="216" stroke="#fff" opacity=".6"/><text id="value" y="12"></text></svg>';
-  document.getElementById('note').textContent = meaning + (mode === 'a2' ? ' Blue = simulated, dashed = target motion.' : '');
+  document.getElementById('note').textContent = meaning + (measured ? ' Orange = measured on a Concept2 (Benson et al. 2011, 28.4 spm), starting at the catch.' : '') + (mode === 'a2' ? (force ? ' Blue = Forward, dashed = Inverse.' : ' Blue = simulated, dashed = target motion.') : '');
 }
 
 function mark(t) {
@@ -298,30 +352,33 @@ function mark(t) {
   const v = mode === 'a2' && scale.got[i] !== undefined ? scale.got[i] : scale.target[i];
   const line = plot.querySelector('#now'), text = plot.querySelector('#value');
   line.setAttribute('x1', scale.x(at)); line.setAttribute('x2', scale.x(at));
-  text.textContent = `${at.toFixed(2)} s: ${v.toFixed(0)}°`;
+  text.textContent = `${at.toFixed(2)} s: ${v.toFixed(0)}${scale.unit}`;
   text.setAttribute('x', Math.min(scale.x(at), 390));
 }
 plot.onpointermove = plot.onpointerdown = e => {
   const box = plot.getBoundingClientRect(), px = (e.clientX - box.left) / box.width * 480;
-  if (scale) pick = Math.min(1, Math.max(0, (px - 44) / 424)) * scale.T * 0.999;
+  if (scale) pick = Math.min(1, Math.max(0, (px - 52) / 416)) * scale.T * 0.999;
 };
 plot.onpointerleave = () => pick = null;
 list.onchange = () => drawPlot();
 
 function setup() {
-  const manual = mode === 'manual';
-  sliders.hidden = !manual;
-  plot.hidden = document.getElementById('note').hidden = manual;
-  document.querySelector('[data-spm]').parentNode.style.visibility = manual ? 'hidden' : '';
-  document.querySelector('h2').textContent = manual ? 'Highlighted joint' : 'Joint angle vs time';
   sim?.free();
   sim = null; time = 0;
-  ref = physics.inverse(mujoco, SAMPLES[spm], spm);
-  if (mode === 'a2') sim = physics.forward(mujoco, ref);
-  seen = new Array(ref.q.length); pick = null; frames = 0;
+  ref = physics.inverse(mujoco, SAMPLES[spm], spm, fly === 'model');
+  const manual = mode === 'manual';
+  sliders.hidden = !manual;
+  list.options[0].disabled = manual;  // Manual has no forces
+  if (manual && list.value === 'Force') list.value = 'Hip';
+  plot.hidden = document.getElementById('note').hidden = manual;
+  document.querySelector('[data-spm]').parentNode.style.visibility = manual ? 'hidden' : '';
+  document.querySelector('h2').textContent = manual ? 'Highlighted joint' : 'Force and joint angles vs time';
+  document.getElementById('fly').hidden = manual;
+  if (mode === 'a2') sim = physics.forward(mujoco, ref, fly === 'model');
+  seen = new Array(ref.q.length); seenForce = new Array(ref.q.length); pick = null; frames = 0; lastBin = 0;
   drawPlot();
 }
-let frames = 0;
+let frames = 0, lastBin = 0;
 
 const PLATE = Math.PI / 4;                        // footplate angle
 const FOOT = 0.104, TOES = 0.057;                  // m: ankle to toe joint, toes
@@ -418,6 +475,22 @@ const arcFill = add(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ co
 const arcEdge = add(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: '#f687b3', side: THREE.DoubleSide, ...top }));
 ring.renderOrder = 3; arcFill.renderOrder = 1; arcEdge.renderOrder = 2;
 
+// Force of the chain on the flywheel: from the chain's fixed end toward the handle, length proportional to the force
+const ARROW = 0.2625 / 1000;  // m of arrow per N
+const shaft = add(unit, material('#ff5252')), tip = add(new THREE.ConeGeometry(0.035, 1, 20), material('#ff5252'));
+function forceArrow(hand, force) {
+  shaft.visible = tip.visible = force > 10;
+  if (!tip.visible) return;
+  const from = new THREE.Vector3(0.72, 0.57 + 0.07, 0);  // just above the chain
+  const dir = new THREE.Vector3(hand[0] - 0.72, hand[1] - 0.57, 0).normalize();
+  const length = force * ARROW, head = Math.min(0.08, length), turned = new THREE.Quaternion().setFromUnitVectors(Y_AXIS, dir);
+  shaft.position.copy(from).addScaledVector(dir, (length - head) / 2);
+  shaft.scale.set(0.012, length - head, 0.012);
+  tip.position.copy(from).addScaledVector(dir, length - head / 2);
+  tip.scale.set(1, head, 1);
+  shaft.quaternion.copy(turned); tip.quaternion.copy(turned);
+}
+
 function draw(q, tension) {
   const L = ref.L;
   const polar = (p, r, a) => [p[0] + r * Math.cos(a), p[1] + r * Math.sin(a)];
@@ -431,8 +504,12 @@ function draw(q, tension) {
   const [center, active, side] = {
     Knee: [knee, ['thigh', 'shank'], 0.11], Hip: [hip, ['trunk', 'thigh'], 0.11], Trunk: [hip, ['trunk'], 0.11],
     Shoulder: [shoulder, ['trunk', 'upper'], 0.2], Elbow: [elbow, ['upper', 'fore'], 0.2],
-    Handle: [hand, [], 0.25], Chain: [[0.72, 0.57], [], 0]   // the fixed end, which the tendon turns around
+    Handle: [hand, [], 0.25], Chain: [[0.72, 0.57], [], 0],  // the fixed end, which the tendon turns around
+    Force: [hip, ['thigh', 'shank', 'trunk', 'upper', 'fore'], 0]  // no joint to highlight
   }[name];
+  const joined = name !== 'Force';
+  ring.visible = arcFill.visible = arcEdge.visible = joined;
+  forceArrow(hand, tension);
   for (const part in rods) for (const r of rods[part]) {
     place(r, at(ends[part][0], r.d), at(ends[part][1], r.d));
     r.mat.opacity = active.includes(part) ? 1 : 0.25;
@@ -459,7 +536,7 @@ function draw(q, tension) {
     place(f.toes, at(joint, f.d), at(past(TOES), f.d));
   }
 
-  // The angle of the selected joint
+  if (joined) {  // the angle of the selected joint
   const seatLine = p => [p[0] + 1, p[1]], seat = seatLine(hip);  // horizontal, toward the flywheel
   const [from, to] = { Knee: [hip, foot], Hip: [knee, shoulder], Trunk: [seat, shoulder], Shoulder: [hip, elbow], Elbow: [shoulder, hand],
     Handle: [seatLine(hand), [2 * hand[0] - elbow[0], 2 * hand[1] - elbow[1]]], Chain: [[center[0] - 1, center[1]], hand] }[name];
@@ -470,7 +547,8 @@ function draw(q, tension) {
   arcEdge.geometry = new THREE.RingGeometry(0.182, 0.194, 48, 1, start, Math.abs(sweep));
   const where = at(center, camera.position.z < 0 ? -side : side);  // on the side facing the camera
   for (const m of [ring, arcFill, arcEdge]) m.position.set(...where);
-  document.getElementById('label').textContent = `${name} ${JOINTS[name][0](q).toFixed(0)}°`;
+  }
+  document.getElementById('label').textContent = joined ? `${name} ${JOINTS[name][0](q).toFixed(0)}°` : '';
   renderer.render(scene, camera);
 }
 
@@ -488,19 +566,22 @@ function frame(now) {
     const i = Math.floor(time / ref.period * ref.q.length) % ref.q.length, t = ref.torque[i];
     draw(ref.q[i], ref.tension[i]);
     mark(time);
-    out.textContent = `Inverse, ${physics.ROWER_MASS} kg: ${pace(ref.pace)}\n${ref.power.toFixed(0)} W, ${ref.work.toFixed(0)} J/stroke\n` +
+    out.textContent = `Inverse, ${physics.ROWER_MASS} kg, flywheel ${fly}: ${pace(ref.pace)}\n${ref.power.toFixed(0)} W, ${ref.work.toFixed(0)} J/stroke\n` +
       `Joint torque (Nm): hip ${t.hip.toFixed(0)}, knee ${t.knee.toFixed(0)}, shoulder ${t.shoulder.toFixed(0)}, elbow ${t.elbow.toFixed(0)}\n` +
       `Chain force: now ${ref.tension[i].toFixed(0)} N, peak ${Math.max(...ref.tension).toFixed(0)} N`;
   } else {
     for (let t = 0; t < dt - 0.001; t += 0.002) {
       sim.step();
-      seen[Math.floor(sim.phase * seen.length) % seen.length] = Array.from(sim.qpos);
+      const bin = Math.floor(sim.phase * seen.length) % seen.length;
+      if (bin < lastBin) { seen.fill(undefined); seenForce.fill(undefined); }  // new stroke: redraw from empty
+      lastBin = bin;
+      seen[bin] = Array.from(sim.qpos); seenForce[bin] = sim.tension;
     }
     if (++frames % 6 === 0) drawPlot();
     mark(sim.phase * ref.period);
     draw(Array.from(sim.qpos), sim.tension);
     const r = sim.result;
-    out.textContent = `Forward, ${physics.ROWER_MASS} kg\n` + (r
+    out.textContent = `Forward, ${physics.ROWER_MASS} kg, flywheel ${fly}\n` + (r
       ? `${pace(r.pace)}, ${r.power.toFixed(0)} W\nJoint error ${r.error.toFixed(2)} deg; Inverse ${pace(ref.pace)}`
       : 'Measuring first stroke...') + `\nChain force now ${sim.tension.toFixed(0)} N`;
   }
@@ -509,7 +590,10 @@ function frame(now) {
 
 for (const button of document.querySelectorAll('button')) button.onclick = () => {
   const d = button.dataset;
-  if (d.mode) mode = d.mode; else spm = +d.spm;
+  if (d.mode) {
+    if (mode === 'manual' && d.mode !== 'manual') list.value = 'Force';
+    mode = d.mode;
+  } else if (d.fly) fly = d.fly; else spm = +d.spm;
   for (const b of button.parentNode.children) b.classList.toggle('on', b === button);
   if (mujoco) setup();
 };
