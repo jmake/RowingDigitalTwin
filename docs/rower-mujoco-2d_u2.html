@@ -16,11 +16,34 @@
   #plot svg { display: block; width: 100%; height: auto; fill: #fff; font: 12px system-ui, sans-serif; touch-action: pan-y; }
   #sliders[hidden], #plot[hidden], #note[hidden], #fly[hidden] { display: none; }
   #sliders label { display: grid; grid-template-columns: 80px 1fr 48px; gap: 8px; align-items: center; margin-top: 10px; }
+  #menu { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 10; }
+  #burger { display: block; margin-left: auto; width: 52px; height: 52px; border-radius: 50%; padding: 0; font-size: 22px; line-height: 1; box-shadow: 0 4px 16px #000a; }
+  #panel { position: absolute; bottom: calc(100% + 8px); right: 0; min-width: 180px; padding: 8px; border-radius: 8px; background: #2d3340; box-shadow: 0 8px 24px #0008; }
+  #panel[hidden] { display: none; }
+  #panel summary { padding: 8px; cursor: pointer; }
+  #panel details button { display: block; width: 100%; margin: 4px 0; text-align: left; }
+  #tests { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 16px; background: #000a; }
+  #tests[hidden] { display: none; }
+  #tests [role=dialog] { width: 100%; max-width: 480px; max-height: 100%; overflow-y: auto; box-sizing: border-box; padding: 16px; border-radius: 12px; background: #2d3340; }
+  #tests header { display: flex; justify-content: space-between; align-items: center; }
+  #tests h2 { margin: 0 0 12px; }
+  #results { list-style: none; padding: 0; }
+  #results li { padding: 4px 0; }
+  #results .pass { color: #68d391; }
+  #results .fail { color: #fc8181; }
   pre { font: 13px ui-monospace, monospace; white-space: pre-wrap; }
+  main { padding-bottom: 80px; }  /* room for the floating menu */
 </style>
 </head>
 <body>
 <main>
+  <nav id="menu">
+    <button id="burger" aria-label="Menu" aria-expanded="false">☰</button>
+    <div id="panel" hidden>
+      <details><summary>View</summary><button data-tab="tests">Tests</button></details>
+    </div>
+  </nav>
+  <div id="sim">
   <div><button data-mode="a1">Inverse</button><button data-mode="a2">Forward</button><button data-mode="manual" class="on">Manual</button></div>
   <div><button data-spm="20">20 spm</button><button data-spm="28" class="on">28 spm</button><button data-spm="34">34 spm</button></div>
   <div id="fly" hidden><button data-fly="formula" class="on">Flywheel: formula</button><button data-fly="model">Flywheel: model</button></div>
@@ -33,6 +56,15 @@
     <div id="plot"></div>
     <p id="note"></p>
   </section>
+  </div>
+  <div id="tests" hidden>
+    <div role="dialog" aria-label="Tests">
+      <header><h2>Tests</h2><button id="close" aria-label="Close">✕</button></header>
+      <button id="run" disabled>Run tests</button>
+      <p id="summary">Loading MuJoCo...</p>
+      <ul id="results"></ul>
+    </div>
+  </div>
 </main>
 <script type="module">
 import loadMujoco from 'https://cdn.jsdelivr.net/npm/@mujoco/mujoco@4.2.0/mujoco.js';
@@ -286,7 +318,7 @@ function forward(mujoco, ref, wheel) {
   return sim;
 }
 
-return { inverse, forward, points, ROWER_MASS };
+return { inverse, forward, points, ROWER_MASS, paceFrom, wrap, twoLink };
 })();
 
 const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d'), out = document.getElementById('out');
@@ -486,6 +518,7 @@ const pace = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}
 let last = performance.now();
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  if (!document.getElementById('tests').hidden) { requestAnimationFrame(frame); return; }  // paused while the tests are open
   if (mode === 'manual') {
     const q = pose();
     draw(q, 0);
@@ -518,7 +551,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-for (const button of document.querySelectorAll('button')) button.onclick = () => {
+for (const button of document.querySelectorAll('#sim button')) button.onclick = () => {
   const d = button.dataset;
   if (d.mode) {
     if (mode === 'manual' && d.mode !== 'manual') list.value = 'Force';
@@ -528,9 +561,123 @@ for (const button of document.querySelectorAll('button')) button.onclick = () =>
   if (mujoco) setup();
 };
 
+// ---- Unit tests: run in the browser, each with its own MuJoCo models
+const BASELINE_W = { 20: 144.56, 28: 251.16, 34: 364.01 };  // Inverse power at each stroke rate
+const check = (ok, message) => { if (!ok) throw new Error(message); };
+const near = (a, b, tol, what) => check(Math.abs(a - b) <= tol, `${what}: ${a.toFixed(2)}, expected ${b.toFixed(2)} ± ${tol.toFixed(2)}`);
+
+function unitTests() {
+  const tests = [], test = (name, run) => tests.push({ name, run }), refs = {}, strokes = {};
+  const reference = spm => refs[spm] ??= physics.inverse(mujoco, SAMPLES[spm], spm);
+  const stroke = (spm, wheel) => strokes[spm + ' ' + wheel] ??= (() => {  // first Forward stroke
+    const ref = reference(spm), sim = physics.forward(mujoco, ref, wheel);
+    let peak = 0, low = 0, slip = 0;
+    for (let k = 0; k < 5000 && !sim.result; k++) {
+      sim.step();
+      peak = Math.max(peak, sim.tension); low = Math.min(low, sim.tension);
+      const foot = physics.points(ref.L, Array.from(sim.qpos)).foot;
+      slip = Math.max(slip, Math.hypot(foot[0] - ref.L.ankle[0], foot[1] - ref.L.ankle[1]));
+    }
+    const result = { ...sim.result, peak, low, slip };
+    sim.free();
+    return result;
+  })();
+
+  test('Pace formula: 2:00 /500 m is 202.5 W', () => near(physics.paceFrom(2.8 / (120 / 500) ** 3), 120, 0.01, 'pace (s)'));
+  test('Angle wrapping stays within ±180°', () => {
+    for (let a = -20; a <= 20; a += 0.37) check(Math.abs(physics.wrap(a)) <= Math.PI + 1e-9 && Math.abs(Math.sin(physics.wrap(a) - a)) < 1e-9, `angle ${a}`);
+  });
+  test('Two-link inverse kinematics reaches the target', () => {
+    const [a, b] = physics.twoLink([0, 0], [0.5, 0.3], 0.45, 0.42, 1);
+    near(0.45 * Math.cos(a) + 0.42 * Math.cos(b), 0.5, 1e-6, 'x'); near(0.45 * Math.sin(a) + 0.42 * Math.sin(b), 0.3, 1e-6, 'y');
+  });
+  test('Measured curve: 0.65 s drive, 840 N peak', () => {
+    near(MEASURED.seconds, 0.65, 1e-9, 'drive (s)'); near(Math.max(...MEASURED.newtons), 840, 1e-9, 'peak (N)');
+    check(MEASURED.percent.length === MEASURED.newtons.length, 'point count');
+  });
+  test('Manual pose: feet and knee stay correct at the slider limits', () => {
+    const inputs = [...document.querySelectorAll('#sliders input')], before = inputs.map(i => i.value), saved = ref;
+    try {
+      ref = reference(28);
+      for (const end of ['min', 'max']) for (const changed of inputs) {
+        inputs.forEach((i, k) => i.value = before[k]);
+        changed.value = changed[end];
+        const q = pose(), foot = physics.points(ref.L, q).foot, joint = toeJoint(ref.L);
+        near(Math.hypot(foot[0] - feet.ankle[0], foot[1] - feet.ankle[1]), 0, 0.001, 'shank to ankle (m)');
+        near(Math.hypot(joint[0] - foot[0], joint[1] - foot[1]), FOOT, 0.001, 'foot length (m)');
+        near(JOINTS.Knee[0](q), +document.getElementById('mKnee').value, 0.5, 'knee (°)');
+      }
+    } finally {
+      inputs.forEach((i, k) => i.value = before[k]);
+      if (saved) { ref = saved; pose(); }
+      ref = saved;
+    }
+  });
+  for (const spm of [20, 28, 34]) {
+    test(`${spm} spm, Inverse: power and chain force are valid`, () => {
+      const r = reference(spm);
+      check(r.tension.every(t => Number.isFinite(t) && t >= 0), 'negative or invalid force');
+      check(r.torque.every(t => Object.values(t).every(Number.isFinite)), 'invalid joint torque');
+      near(r.power, BASELINE_W[spm], BASELINE_W[spm] * 0.01, 'power (W)');
+    });
+    test(`${spm} spm, Inverse: no chain force late in the recovery`, () => {
+      const r = reference(spm);
+      near(Math.max(...r.tension.slice(r.tension.length / 2)), 0, 0.01, 'force (N)');
+    });
+    test(`${spm} spm, Inverse: flywheel model equals formula`, () => {
+      const a = reference(spm), b = physics.inverse(mujoco, SAMPLES[spm], spm, true);
+      near(Math.max(...a.tension.map((t, i) => Math.abs(t - b.tension[i]))), 0, 0.01, 'largest difference (N)');
+    });
+    test(`${spm} spm, Forward: follows the movement`, () => {
+      const r = stroke(spm, false);
+      check(r.low >= 0, 'negative chain force');
+      near(r.error, 0, 1, 'joint error (°)');
+      near(r.power, reference(spm).power, reference(spm).power * 0.03, 'power (W)');
+      near(r.slip, 0, 0.02, 'foot movement on the plate (m)');
+    });
+    test(`${spm} spm, Forward: flywheel model matches formula`, () => {
+      const a = stroke(spm, false), b = stroke(spm, true);
+      check(b.low >= 0, 'negative chain force');
+      near(b.power, a.power, a.power * 0.05, 'power (W)');
+      near(b.peak, a.peak, a.peak * 0.1, 'peak force (N)');
+    });
+  }
+  return tests;
+}
+
+const runButton = document.getElementById('run'), summary = document.getElementById('summary'), results = document.getElementById('results');
+runButton.onclick = async () => {
+  runButton.disabled = true; results.innerHTML = '';
+  const tests = unitTests(), start = performance.now();
+  let passed = 0;
+  for (const [i, { name, run }] of tests.entries()) {
+    summary.textContent = `Running ${i + 1} of ${tests.length}...`;
+    await new Promise(done => setTimeout(done, 20));  // let the page repaint
+    const item = results.appendChild(document.createElement('li'));
+    try { run(); passed++; item.className = 'pass'; item.textContent = `✓ ${name}`; }
+    catch (err) { item.className = 'fail'; item.textContent = `✗ ${name} — ${err.message}`; }
+  }
+  summary.textContent = `${passed} of ${tests.length} passed in ${((performance.now() - start) / 1000).toFixed(1)} s`;
+  runButton.disabled = false;
+};
+// Menu: collapsed behind the hamburger icon; View ▸ Simulator / Tests
+const burger = document.getElementById('burger'), panel = document.getElementById('panel');
+const showMenu = open => {
+  panel.hidden = !open; burger.setAttribute('aria-expanded', open);
+  if (!open) panel.querySelector('details').open = false;  // the submenu starts closed next time
+};
+burger.onclick = () => showMenu(panel.hidden);
+document.addEventListener('pointerdown', e => { if (!document.getElementById('menu').contains(e.target)) showMenu(false); });
+// Tests open in a panel over the simulator, closed with ✕ (or a tap outside it)
+const testsPanel = document.getElementById('tests');
+document.querySelector('[data-tab="tests"]').onclick = () => { testsPanel.hidden = false; showMenu(false); };
+document.getElementById('close').onclick = () => testsPanel.hidden = true;
+testsPanel.onclick = e => { if (e.target === testsPanel) testsPanel.hidden = true; };
+
 try {
   mujoco = await loadMujoco();
   setup();
+  runButton.disabled = false; summary.textContent = 'Ready.';
   requestAnimationFrame(frame);
 } catch (err) {
   console.error(err);
