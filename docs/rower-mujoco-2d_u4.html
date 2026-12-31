@@ -51,7 +51,7 @@
   <details id="more">
     <summary>Sliders</summary>
   <div id="sliders"></div>
-  <div id="spring"><label>Spring<input type="range" id="k" min="100" max="1000" step="5" value="735"><span></span></label><label>Fade<input type="range" id="f" min="0" max="10" step="0.5" value="0.5"><span></span></label></div>
+  <div id="spring"><label>Spring<input type="range" id="k" min="100" max="1000" step="5" value="735"><span></span></label><label>Fade<input type="range" id="f" min="0" max="10" step="0.5" value="3"><span></span></label></div>
   </details>
   <details id="info">
     <summary>Details</summary>
@@ -202,7 +202,7 @@ const SEAT_R = 0.1;                                        // m: the rail surfac
 const CHAIN_K = 735;                                       // N/m: spring at the chain point, pull only (slider start)
 const RELEASE_K = 99;                                      // N/m: while the handle is stopped or the chain gets shorter
 const PULLING = 0.01;                                      // m/s: pulling when the commanded pose lengthens the chain faster than this
-const FADE = 0.5;                                          // s: k eases from the slider value down to RELEASE_K (slider start)
+const FADE = 3;                                            // s: k eases from the slider value down to RELEASE_K (slider start)
 const HEEL_R = 0.03;                                       // m: heel contact ball at the ankle end of the foot
 // Peak joint torques, Nm, both sides, as [negative direction, positive direction] of each joint (75 kg, 1.80 m)
 const LIMITS = {
@@ -465,12 +465,12 @@ function unitTests() {
     try {
       near(s.force, 0, 1, 'force at the start (N)');
       s.run(back, 0.2); near(k(), CHAIN_K, 0, 'k while pulling (N/m)');
-      s.run(back, 3); near(k(), RELEASE_K, 0, 'k when stopped (N/m)');
+      s.run(back, FADE + 1); near(k(), RELEASE_K, 0, 'k when stopped (N/m)');
       check(s.force > 5, `force held: ${s.force.toFixed(0)} N`);
-      s.run(start, 0.5); near(k(), RELEASE_K, 0, 'k when returning (N/m)');
+      s.run(start, FADE + 0.5); near(k(), RELEASE_K, 0, 'k when returning (N/m)');
       let last = k(), jump = 0;  // pull again, then stop: k must fall smoothly
       s.run(back, 0.2);
-      for (let i = 0; i < 1000; i++) { last = k(); s.run(back, 0.002); jump = Math.max(jump, last - k()); }
+      for (let i = 0; i < (FADE + 1) / 0.002; i++) { last = k(); s.run(back, 0.002); jump = Math.max(jump, last - k()); }
       check(jump < 1.6 * (CHAIN_K - RELEASE_K) * 0.002 / FADE, `largest drop in one step: ${jump.toFixed(1)} N/m`);
       near(k(), RELEASE_K, 0, 'k after the fade (N/m)');
     } finally { s.free(); pose(); }
