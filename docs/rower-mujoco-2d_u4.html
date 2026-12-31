@@ -212,6 +212,7 @@ const CHAIN_K = 735;                                       // N/m: spring at the
 const RELEASE_K = 99;                                      // N/m: while the handle is stopped or the chain gets shorter
 const PULLING = 0.15;                                      // m/s: pulling when the handle lengthens the chain faster than this
 const FADE = 1;                                            // s: k eases from the slider value down to RELEASE_K (slider start)
+const MAX_RATE = 180 * Math.PI / 180;                   // rad/s: fastest change of a motor target
 const ANKLE_MAX = 24;                                      // degrees of dorsiflexion (matches the initial position)
 const HEEL_R = 0.03;                                       // m: heel contact ball at the ankle end of the foot
 // Joint torque limits, both sides together. Hip, knee, ankle: Anderson et al. (2007), young men, torque against
@@ -274,6 +275,7 @@ function xml(L) {  // segment masses and centres: de Leva (1996), rounded; both 
   <default><joint type="hinge" axis="0 -1 0"/><position kp="4000" kv="300"/></default>
   <worldbody>
     <geom name="rail" type="box" pos="-0.175 0 ${L.hipY - SEAT_R - 0.02}" size="0.725 0.05 0.02" condim="1"/>
+    <geom name="keeper" type="box" pos="-0.175 0 ${L.hipY + SEAT_R + 0.022}" size="0.725 0.05 0.02" condim="1"/>
     <geom name="footplate" type="box" pos="${plate[0]} 0 ${plate[1]}" axisangle="0 -1 0 ${PLATE * deg}" size="0.15 0.05 0.01" contype="2" conaffinity="2"/>
     <site name="outlet" pos="${OUT[0]} 0 ${OUT[1]}"/>
     <body name="toes" pos="${toe[0]} 0 ${toe[1]}">${foot}</body>
@@ -308,6 +310,7 @@ function makeSim(mujoco, L) {
   mujoco.mj_forward(model, data);
   let rest = 10;  // m: longer than this, the spring pulls (set below; 10 = slack while the body settles)
   let pull = CHAIN_K, fade = FADE, u = 1;  // N/m while pulling (the slider), fade time (s), fade progress 0..1
+  const command = [...goal];  // motor targets: they move to the slider pose no faster than MAX_RATE, as a limb does
   const sim = { L, model, data,
     get force() { return model.tendon_stiffness[0] * Math.max(0, data.ten_length[0] - rest); },
     set stiffness(k) { pull = k; },
@@ -315,7 +318,8 @@ function makeSim(mujoco, L) {
     run(goal, seconds) {  // set the motor targets and simulate
       const h = 0.002;
       for (let k = 0; k < Math.round(seconds / h); k++) {
-        data.ctrl.set(goal);
+        goal.forEach((g, i) => command[i] += clamp(turn(g - command[i]), -MAX_RATE * h, MAX_RATE * h));
+        data.ctrl.set(command);
         torqueLimits(data.qpos, data.qvel).forEach(([down, up], i) => { model.actuator_forcerange[2 * i] = down; model.actuator_forcerange[2 * i + 1] = up; });
         u = data.ten_velocity[0] > PULLING ? 0 : Math.min(1, u + h / fade);  // fade 0: h / 0 = Infinity, so u = 1
         model.tendon_stiffness[0] = pull + (RELEASE_K - pull) * u * u * (3 - 2 * u);  // smoothstep
