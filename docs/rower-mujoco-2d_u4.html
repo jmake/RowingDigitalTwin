@@ -12,10 +12,10 @@
   select { padding: 8px; border: 0; border-radius: 6px; background: #3a4150; color: #fff; font: inherit; }
   section { margin-top: 16px; border-top: 1px solid #3a4150; }
   h2 { font-size: 16px; }
-  #info summary { padding: 8px 0; cursor: pointer; }
+  #info summary, #more summary { padding: 8px 0; cursor: pointer; }
   #plot svg { display: block; width: 100%; height: auto; fill: #fff; font: 12px system-ui, sans-serif; }
   #spring label { grid-template-columns: 80px 1fr 90px !important; }
-  #sliders label, #spring label { display: grid; grid-template-columns: 80px 1fr 48px; gap: 8px; align-items: center; margin-top: 10px; }
+  #sliders label, #spring label, #stroke label { display: grid; grid-template-columns: 80px 1fr 48px; gap: 8px; align-items: center; margin-top: 10px; }
   #menu { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 10; }
   #burger { display: block; margin-left: auto; width: 52px; height: 52px; border-radius: 50%; padding: 0; font-size: 22px; line-height: 1; box-shadow: 0 4px 16px #000a; }
   #panel { position: absolute; bottom: calc(100% + 8px); right: 0; min-width: 180px; padding: 8px; border-radius: 8px; background: #2d3340; box-shadow: 0 8px 24px #0008; }
@@ -46,12 +46,18 @@
   </nav>
   <div id="sim">
   <canvas width="960" height="540"></canvas>
+  <section id="controls">
+  <div id="stroke"><label>Stroke<input type="range" id="s" min="0" max="100" value="0"><span>0%</span></label></div>
+  <details id="more">
+    <summary>Sliders</summary>
   <div id="sliders"></div>
   <div id="spring"><label>Spring<input type="range" id="k" min="100" max="1000" step="5" value="735"><span></span></label></div>
+  </details>
   <details id="info">
     <summary>Details</summary>
     <pre id="out">Loading MuJoCo...</pre>
   </details>
+  </section>
   <section>
     <h2>Chain force vs time</h2>
     <div id="plot"></div>
@@ -155,6 +161,15 @@ const SLIDERS = { Knee: [47, 178, 47], Trunk: [60, 135, 60], Shoulder: [-60, 100
 const sliders = document.getElementById('sliders');
 for (const [name, [min, max, value]] of Object.entries(SLIDERS))
   sliders.insertAdjacentHTML('beforeend', `<label>${name}<input type="range" dir="${name === 'Knee' || name === 'Trunk' ? 'rtl' : 'ltr'}" id="m${name.split(' ')[0]}" min="${min}" max="${max}" value="${value}"><span></span></label>`);
+
+// Stroke: moves all pose sliders linearly from the initial position (0 %) to the final one (100 %)
+const STROKE = { Knee: [47, 178], Trunk: [60, 135], Shoulder: [79, -60], Elbow: [161, 60], Heel: [25, 0] };
+const stroke = document.getElementById('s');
+stroke.oninput = () => {
+  stroke.nextElementSibling.textContent = `${stroke.value}%`;
+  for (const [name, [from, to]] of Object.entries(STROKE))
+    document.getElementById('m' + name).value = Math.round(from + (to - from) * stroke.value / 100);
+};
 
 // Toe joint on the footplate, placed from the model's ankle
 const toeJoint = L => [L.ankle[0] + FOOT * Math.cos(PLATE), L.ankle[1] + FOOT * Math.sin(PLATE)];
