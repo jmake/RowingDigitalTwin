@@ -51,7 +51,7 @@
   <details id="more">
     <summary>Sliders</summary>
   <div id="sliders"></div>
-  <div id="spring"><label>Spring<input type="range" id="k" min="100" max="1000" step="5" value="735"><span></span></label></div>
+  <div id="spring"><label>Spring<input type="range" id="k" min="100" max="1000" step="5" value="735"><span></span></label><label>Fade<input type="range" id="f" min="0" max="10" step="0.5" value="0.5"><span></span></label></div>
   </details>
   <details id="info">
     <summary>Details</summary>
@@ -200,6 +200,19 @@ function pose() {
 const BODY_MASS = 75, SEAT_MASS = 1.5, HANDLE_MASS = 0.6;  // kg (assumed)
 const SEAT_R = 0.1;                                        // m: the rail surface is this far below the hip
 const CHAIN_K = 735;                                       // N/m: spring at the chain point, pull only (slider start)
+const RELEASE_K = 99;                                      // N/m: while the handle is stopped or the chain gets shorter
+const PULLING = 0.01;                                      // m/s: pulling when the commanded pose lengthens the chain faster than this
+const FADE = 0.5;                                          // s: k eases from the slider value down to RELEASE_K (slider start)
+const HEEL_R = 0.03;                                       // m: heel contact ball at the ankle end of the foot
+// Peak joint torques, Nm, both sides, as [negative direction, positive direction] of each joint (75 kg, 1.80 m)
+const LIMITS = {
+  toe: [-28, 28],         // Goldmann 2012 (the other direction is assumed equal)
+  ankle: [-87, 252],      // dorsiflexion, plantar flexion: Anderson 2007
+  knee: [-432, 230],      // extension, flexion: Anderson 2007
+  hip: [-299, 426],       // flexion, extension: Anderson 2007
+  shoulder: [-174, 171],  // extension, flexion: Lategan (60°/s)
+  elbow: [-100, 117]      // extension, flexion: South African norms (concentric)
+};
 const SPEED = 1.5;                                         // rad/s: how fast the motor targets move
 function xml(L) {  // segment masses and centres: de Leva (1996), rounded; both arms and legs combined
   const toe = toeJoint(L);
@@ -214,17 +227,21 @@ function xml(L) {  // segment masses and centres: de Leva (1996), rounded; both 
   const seat = `<geom name="seat" type="sphere" size="${SEAT_R}" pos="${L.thigh} 0 0" mass="${SEAT_MASS}" contype="1" conaffinity="1"/>`;
   const thigh = part('thigh', L.shin, 'knee', m(0.2832), 0.59 * L.thigh, L.thigh, seat + trunk);
   const shank = part('shank', FOOT, 'ankle', m(0.0866), 0.56 * L.shin, L.shin, thigh);
-  const foot = part('foot', 0, 'toe', m(0.0274), 0.5 * FOOT, FOOT, shank);
+  const heel = `<geom name="heel" type="sphere" size="${HEEL_R}" pos="${FOOT} 0 0" mass="0" contype="2" conaffinity="2"/>`;
+  const foot = part('foot', 0, 'toe', m(0.0274), 0.5 * FOOT, FOOT, heel + shank);
+  const along = [Math.cos(PLATE), Math.sin(PLATE)], below = HEEL_R + 0.01;  // footplate: under the flat foot, 2 cm thick
+  const plate = [toe[0] - 0.5 * FOOT * along[0] + below * along[1], toe[1] - 0.5 * FOOT * along[1] - below * along[0]];
   return `<mujoco>
   <option gravity="0 0 -9.81" timestep="0.002" integrator="implicitfast"/>
   <default><joint type="hinge" axis="0 -1 0"/><position kp="4000" kv="300"/></default>
   <worldbody>
     <geom name="rail" type="box" pos="-0.175 0 ${L.hipY - SEAT_R - 0.02}" size="0.725 0.05 0.02" condim="1"/>
+    <geom name="footplate" type="box" pos="${plate[0]} 0 ${plate[1]}" axisangle="0 -1 0 ${PLATE * deg}" size="0.15 0.05 0.01" contype="2" conaffinity="2"/>
     <site name="outlet" pos="${OUT[0]} 0 ${OUT[1]}"/>
     <body name="toes" pos="${toe[0]} 0 ${toe[1]}">${foot}</body>
   </worldbody>
   <tendon><spatial name="chain" stiffness="${CHAIN_K}" springlength="0 10"><site site="handle"/><site site="outlet"/></spatial></tendon>
-  <actuator>${['toe', 'ankle', 'knee', 'hip', 'shoulder', 'elbow'].map(n => `<position name="${n}" joint="${n}"/>`).join('')}</actuator>
+  <actuator>${['toe', 'ankle', 'knee', 'hip', 'shoulder', 'elbow'].map(n => `<position name="${n}" joint="${n}" forcerange="${LIMITS[n].join(' ')}"/>`).join('')}</actuator>
 </mujoco>`;
 }
 
@@ -234,6 +251,15 @@ function targets(q) {
   const back = Math.PI + PLATE - feet.toeAngle / deg;  // toe joint to ankle
   const shank = th + kn + Math.PI, thigh = th + Math.PI;  // ankle to knee, knee to hip
   return [back, turn(shank - back), turn(thigh - shank), turn(t - thigh), sh, el];
+}
+
+// Chain length of the pose commanded to the motors. It decides pull or release: the simulated handle cannot,
+// because it recoils when k drops and the spring would switch back and forth
+function commandedChain(L, a) {
+  const toe = toeJoint(L), lengths = [FOOT, L.shin, L.thigh, L.trunk, L.upper, L.fore];
+  let angle = 0, x = toe[0], y = toe[1];
+  lengths.forEach((length, i) => { angle += a[i]; x += length * Math.cos(angle); y += length * Math.sin(angle); });
+  return Math.hypot(x - OUT[0], y - OUT[1]);
 }
 
 // The simulated state, in the coordinates used by the drawing
@@ -252,13 +278,19 @@ function makeSim(mujoco, L) {
   data.qpos.set(goal); data.ctrl.set(goal);
   mujoco.mj_forward(model, data);
   let rest = 10;  // m: longer than this, the spring pulls (set below; 10 = slack while the body settles)
+  let pull = CHAIN_K, length = commandedChain(L, goal), fade = FADE, u = 1;  // N/m while pulling (the slider), commanded chain length, fade time (s), fade progress 0..1
   const sim = { L, model, data,
     get force() { return model.tendon_stiffness[0] * Math.max(0, data.ten_length[0] - rest); },
-    set stiffness(k) { model.tendon_stiffness[0] = k; },
+    set stiffness(k) { pull = k; },
+    set fade(seconds) { fade = seconds; },
     run(goal, seconds) {  // move the motor targets toward the goal and simulate
       const h = 0.002;
       for (let k = 0; k < Math.round(seconds / h); k++) {
         for (let i = 0; i < 6; i++) data.ctrl[i] += Math.max(-SPEED * h, Math.min(SPEED * h, goal[i] - data.ctrl[i]));
+        const next = commandedChain(L, data.ctrl);
+        u = (next - length) / h > PULLING ? 0 : Math.min(1, u + h / fade);  // fade 0: h / 0 = Infinity, so u = 1
+        model.tendon_stiffness[0] = pull + (RELEASE_K - pull) * u * u * (3 - 2 * u);  // smoothstep
+        length = next;
         mujoco.mj_step(model, data);
       }
     },
@@ -353,6 +385,9 @@ function frame(now) {
     const k = document.getElementById('k');
     k.nextElementSibling.textContent = `${k.value} N/m`;
     sim.stiffness = +k.value;
+    const f = document.getElementById('f');
+    f.nextElementSibling.textContent = `${f.value} s`;
+    sim.fade = +f.value;
     sim.run(targets(pose()), dt);
     const { q, L } = state(sim);
     shown = L;
@@ -410,13 +445,34 @@ function unitTests() {
       goal.forEach((g, i) => near(turn(s.data.qpos[i] - g) * deg, 0, 3, `joint ${i + 1} error (°)`));
     } finally { s.free(); pose(); }
   });
-  test('Chain spring: no force at the start pose, pull when the trunk leans back', () => {
+  test('Motors stay inside the human torque limits; a flat foot rests on the footplate', () => {
+    const lift = document.getElementById('mHeel'), before = lift.value, names = Object.keys(LIMITS);
+    lift.value = 0;
     const s = makeSim(mujoco, body), goal = targets(pose());
     try {
+      check(s.data.ncon >= 2, `contacts: ${s.data.ncon}, expected seat and heel`);
+      goal[3] += 60 / deg;
+      for (let i = 0; i < 1000; i++) {
+        s.run(goal, 0.002);
+        names.forEach((n, j) => check(s.data.actuator_force[j] >= LIMITS[n][0] - 1e-6 && s.data.actuator_force[j] <= LIMITS[n][1] + 1e-6, `${n}: ${s.data.actuator_force[j].toFixed(0)} Nm`));
+      }
+    } finally { s.free(); lift.value = before; pose(); }
+  });
+  test('Chain spring: k = slider while pulling, 99 N/m when stopped or returning', () => {
+    const s = makeSim(mujoco, body), start = targets(pose()), back = [...start];
+    back[3] += 30 / deg;  // hip opens 30°
+    const k = () => s.model.tendon_stiffness[0];
+    try {
       near(s.force, 0, 1, 'force at the start (N)');
-      goal[3] += 30 / deg;  // hip opens 30°
-      s.run(goal, 3);
-      check(s.force > 50 && Number.isFinite(s.force), `force leaning back: ${s.force.toFixed(0)} N`);
+      s.run(back, 0.2); near(k(), CHAIN_K, 0, 'k while pulling (N/m)');
+      s.run(back, 3); near(k(), RELEASE_K, 0, 'k when stopped (N/m)');
+      check(s.force > 5, `force held: ${s.force.toFixed(0)} N`);
+      s.run(start, 0.5); near(k(), RELEASE_K, 0, 'k when returning (N/m)');
+      let last = k(), jump = 0;  // pull again, then stop: k must fall smoothly
+      s.run(back, 0.2);
+      for (let i = 0; i < 1000; i++) { last = k(); s.run(back, 0.002); jump = Math.max(jump, last - k()); }
+      check(jump < 1.6 * (CHAIN_K - RELEASE_K) * 0.002 / FADE, `largest drop in one step: ${jump.toFixed(1)} N/m`);
+      near(k(), RELEASE_K, 0, 'k after the fade (N/m)');
     } finally { s.free(); pose(); }
   });
   return tests;
