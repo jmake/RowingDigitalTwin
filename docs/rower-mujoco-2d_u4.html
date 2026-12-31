@@ -12,8 +12,10 @@
   select { padding: 8px; border: 0; border-radius: 6px; background: #3a4150; color: #fff; font: inherit; }
   section { margin-top: 16px; border-top: 1px solid #3a4150; }
   h2 { font-size: 16px; }
-  #info summary, #more summary { padding: 8px 0; cursor: pointer; }
-  #plot svg { display: block; width: 100%; height: auto; fill: #fff; font: 12px system-ui, sans-serif; }
+  #info summary, #more summary, #rl summary { padding: 8px 0; cursor: pointer; }
+  #cmptable { border-collapse: collapse; margin-bottom: 8px; }
+  #cmptable td, #cmptable th { padding: 4px 10px 4px 0; text-align: left; }
+  #cmpplot svg, #plot svg { display: block; width: 100%; height: auto; fill: #fff; font: 12px system-ui, sans-serif; }
   #spring label { grid-template-columns: 80px 1fr 90px !important; }
   #sliders label, #spring label, #stroke label { display: grid; grid-template-columns: 80px 1fr 48px; gap: 8px; align-items: center; margin-top: 10px; }
   #menu { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 10; }
@@ -53,10 +55,23 @@
   <div id="sliders"></div>
   <div id="spring"><label>Spring<input type="range" id="k" min="100" max="1000" step="5" value="735"><span></span></label><label>Fade<input type="range" id="f" min="0" max="10" step="0.5" value="1"><span></span></label></div>
   </details>
+  <details id="rl">
+    <summary>Reinforcement learning</summary>
+    <p>Learns one pull (1 s, spring fixed). Reward = work on the chain − 10 × joint effort.</p>
+    <button id="train" type="button" disabled>Train</button> <button id="replay" type="button" disabled>Replay best pull</button> <button id="compare" type="button" disabled>Compare</button>
+    <pre id="rltext"></pre>
+  </details>
   <details id="info">
     <summary>Details</summary>
     <pre id="out">Loading MuJoCo...</pre>
   </details>
+  </section>
+  <section id="cmp" hidden>
+    <h2>Comparison: linear Stroke (gray) vs trained pull (color)</h2>
+    <canvas width="960" height="540"></canvas>
+    <p><button id="play" type="button">Play</button> <button id="again" type="button">Restart</button> <span id="cmptime"></span></p>
+    <table id="cmptable"></table>
+    <div id="cmpplot"></div>
   </section>
   <section>
     <h2>Chain force vs time</h2>
@@ -133,7 +148,7 @@ function points(L, q) {
   return { hand, foot };
 }
 
-const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d'), out = document.getElementById('out');
+const canvas = document.querySelector('canvas'), main = canvas.getContext('2d'), out = document.getElementById('out');
 const body = reference(SAMPLES).L;
 let shown = body;  // body with the simulated hip height
 
@@ -311,7 +326,16 @@ function makeSim(mujoco, L) {
   let rest = 10;  // m: longer than this, the spring pulls (set below; 10 = slack while the body settles)
   let pull = CHAIN_K, fade = FADE, u = 1;  // N/m while pulling (the slider), fade time (s), fade progress 0..1
   const command = [...goal];  // motor targets: they move to the slider pose no faster than MAX_RATE, as a limb does
-  const sim = { L, model, data,
+  let fixed = false, start = null;  // fixed: the spring keeps its stiffness (training); start: the settled pose
+  const sim = { L, model, data, work: 0, effort: 0,  // work on the chain (J), joint effort: time integral of (torque / 100 Nm)²
+    set fixed(on) { fixed = on; },
+    reset() {  // back to the settled initial pose
+      mujoco.mj_resetData(model, data);
+      data.qpos.set(start); data.ctrl.set(goal);
+      command.splice(0, 6, ...goal); u = fixed ? 0 : 1; this.work = 0; this.effort = 0;
+      model.tendon_stiffness[0] = pull;
+      mujoco.mj_forward(model, data);
+    },
     get force() { return model.tendon_stiffness[0] * Math.max(0, data.ten_length[0] - rest); },
     set stiffness(k) { pull = k; },
     set fade(seconds) { fade = seconds; },
@@ -322,8 +346,10 @@ function makeSim(mujoco, L) {
         data.ctrl.set(command);
         torqueLimits(data.qpos, data.qvel).forEach(([down, up], i) => { model.actuator_forcerange[2 * i] = down; model.actuator_forcerange[2 * i + 1] = up; });
         u = data.ten_velocity[0] > PULLING ? 0 : Math.min(1, u + h / fade);  // fade 0: h / 0 = Infinity, so u = 1
-        model.tendon_stiffness[0] = pull + (RELEASE_K - pull) * u * u * (3 - 2 * u);  // smoothstep
+        model.tendon_stiffness[0] = fixed ? pull : pull + (RELEASE_K - pull) * u * u * (3 - 2 * u);  // smoothstep
         mujoco.mj_step(model, data);
+        this.work += this.force * data.ten_velocity[0] * h;
+        for (let i = 0; i < 6; i++) this.effort += (data.actuator_force[i] / 100) ** 2 * h;
       }
     },
     free() { data.delete(); model.delete(); } };
@@ -331,10 +357,13 @@ function makeSim(mujoco, L) {
   mujoco.mj_forward(model, data);
   rest = data.ten_length[0];
   model.tendon_lengthspring[1] = rest;
+  start = Array.from(data.qpos);
   return sim;
 }
 
-function draw(q, L) {
+// layer: none = current view; 'ghost' = comparison background + gray body; 'solid' = comparison body on top
+function draw(q, L, ctx = main, layer = '') {
+  const ghost = layer === 'ghost';
   const S = 330, X = z => 500 + z * S, Y = y => 440 - y * S;
   const polar = (p, r, a) => [p[0] + r * Math.cos(a), p[1] + r * Math.sin(a)];
   const [s, t, sh, el, th, kn] = q;
@@ -344,12 +373,14 @@ function draw(q, L) {
     ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = ctx.lineJoin = 'round';
     ctx.beginPath(); pts.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](X(p[0]), Y(p[1]))); ctx.stroke();
   };
+  if (layer !== 'solid') {
   ctx.clearRect(0, 0, 960, 540);
   line('#4a5568', 6, [-0.9, body.hipY - SEAT_R], [0.55, body.hipY - SEAT_R]);     // rail: fixed, as in the model
   ctx.strokeStyle = '#718096'; ctx.lineWidth = 6;
   ctx.beginPath(); ctx.arc(X(0.92), Y(0.45), 0.2 * S, 0, 7); ctx.stroke();        // flywheel
-  const chainColor = '#a0aec0';                                                   // chain
-  ctx.globalAlpha = list.value === 'Handle' ? 0.25 : 1;
+  }
+  const chainColor = ghost ? '#718096' : '#a0aec0';                               // chain
+  ctx.globalAlpha = !layer && list.value === 'Handle' ? 0.25 : 1;
   line(chainColor, 3, hand, OUT);
   line(chainColor, 3, OUT, [0.92, 0.45]);                                  // fixed run into the flywheel
   ctx.globalAlpha = 1;
@@ -362,21 +393,22 @@ function draw(q, L) {
   }[name];
   for (const [part, color, width, a, b] of [['thigh', '#3987e5', 14, hip, knee], ['shank', '#3987e5', 14, knee, foot],
     ['trunk', '#48bb78', 16, hip, shoulder], ['upper', '#ed8936', 10, shoulder, elbow], ['fore', '#ed8936', 10, elbow, hand]]) {
-    ctx.globalAlpha = active.includes(part) ? 1 : 0.25;
-    line(color, width, a, b);
+    ctx.globalAlpha = layer || active.includes(part) ? 1 : 0.25;
+    line(ghost ? '#8b93a1' : color, width, a, b);
   }
-  ctx.globalAlpha = name === 'Chain' ? 0.25 : 1;
-  ctx.fillStyle = '#e2e8f0';
+  ctx.globalAlpha = !layer && name === 'Chain' ? 0.25 : 1;
+  ctx.fillStyle = ghost ? '#8b93a1' : '#e2e8f0';
   ctx.beginPath(); ctx.arc(X(hand[0]), Y(hand[1]), 9, 0, 7); ctx.fill();             // handle, seen from its end
   ctx.globalAlpha = 1;
   const joint = toeJoint(L);                                                       // footplate
   const past = d => [joint[0] + d * Math.cos(PLATE), joint[1] + d * Math.sin(PLATE)];
   const under = p => [p[0] + 8 / S * Math.sin(PLATE), p[1] - 8 / S * Math.cos(PLATE)];  // plate just below the foot
   line('#718096', 8, under(past(-FOOT - 0.08)), under(past(TOES + 0.05)));         // footplate
-  line('#9f7aea', 9, foot, joint);                                                 // foot
-  line('#f687b3', 9, joint, past(TOES));                                           // toes
-  ctx.fillStyle = '#fff';
+  line(ghost ? '#8b93a1' : '#9f7aea', 9, foot, joint);                             // foot
+  line(ghost ? '#8b93a1' : '#f687b3', 9, joint, past(TOES));                       // toes
+  ctx.fillStyle = ghost ? '#8b93a1' : '#fff';
   for (const p of [foot, joint]) { ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), 6, 0, 7); ctx.fill(); }
+  if (layer) return;
   // The angle of the selected joint
   const seat = [hip[0] + 1, hip[1]];  // along the seat, toward the flywheel
   const seatLine = p => [p[0] + 1, p[1]];  // horizontal, toward the flywheel
@@ -393,14 +425,93 @@ function draw(q, L) {
   ctx.fillText(`${name} ${JOINTS[name][0](q).toFixed(0)}°`, 24, 44);
 }
 
+// ---- Reinforcement learning: one pull from the initial position, trained here with the Cross-Entropy Method.
+// Policy: a_j = clamp(t / DRIVE + w_j · obs, 0, 1) for ankle, knee, hip, shoulder, elbow; a_j places that joint's
+// target between the initial (0) and final (1) position. All weights zero = the linear Stroke
+const DRIVE = 0.85, EPISODE = 1.0, CONTROL = 0.02;  // s
+const EFFORT_COST = 10;                             // J of reward lost per unit of effort
+const ACTED = [1, 2, 3, 4, 5], INPUTS = 16, WEIGHTS = ACTED.length * INPUTS;
+const POPULATION = 32, ELITE = 8, ITERATIONS = 30;
+
+// Motor targets at each 1 % of the Stroke
+function strokeTable() {
+  const inputs = [...document.querySelectorAll('#sliders input')], before = inputs.map(i => i.value), was = stroke.value;
+  const table = [];
+  for (let v = 0; v <= 100; v++) { stroke.value = v; stroke.oninput(); table.push(targets(pose())); }
+  stroke.value = was; stroke.nextElementSibling.textContent = `${was}%`;
+  inputs.forEach((i, k) => i.value = before[k]); pose();
+  return table;
+}
+
+function makeEnv() {
+  const table = strokeTable(), sim = simAt(0);
+  sim.fixed = true;
+  return { sim, table };
+}
+
+// A simulation settled at Stroke v, leaving the sliders as they were
+function simAt(v) {
+  const inputs = [...document.querySelectorAll('#sliders input')], before = inputs.map(i => i.value), was = stroke.value;
+  stroke.value = v; stroke.oninput();
+  const sim = makeSim(mujoco, body);
+  stroke.value = was; stroke.nextElementSibling.textContent = `${was}%`;
+  inputs.forEach((i, k) => i.value = before[k]); pose();
+  return sim;
+}
+
+// One control step: observe, act, simulate CONTROL seconds
+function act(env, weights, t) {
+  const { sim, table } = env, q = sim.data.qpos, v = sim.data.qvel;
+  const obs = [1, t / EPISODE, sim.force / 1000, sim.data.ten_velocity[0]];
+  for (let i = 0; i < 6; i++) obs.push(turn(q[i] - table[0][i]), v[i] / 5);
+  const goal = [...table[0]];
+  ACTED.forEach((j, n) => {
+    let a = t / DRIVE;
+    for (let i = 0; i < INPUTS; i++) a += weights[n * INPUTS + i] * obs[i];
+    goal[j] = table[Math.round(clamp(a, 0, 1) * 100)][j];
+  });
+  sim.run(goal, CONTROL);
+}
+
+function episode(env, weights) {
+  env.sim.reset();
+  for (let k = 0; k < Math.round(EPISODE / CONTROL); k++) act(env, weights, k * CONTROL);
+  const { work, effort } = env.sim;
+  return { work, effort, reward: work - EFFORT_COST * effort };
+}
+
+// Cross-Entropy Method: sample policies, keep the best ones, move the sampling distribution to them
+function trainer(env, seed = 1) {
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const normal = () => Math.sqrt(-2 * Math.log(random())) * Math.cos(2 * Math.PI * random());
+  const mean = new Array(WEIGHTS).fill(0), spread = new Array(WEIGHTS).fill(0.1);
+  const linear = episode(env, mean);
+  const state = { linear, best: { ...linear, weights: [...mean] }, iteration: 0,
+    step() {
+      const all = Array.from({ length: POPULATION }, () => {
+        const weights = mean.map((m, i) => m + spread[i] * normal());
+        return { weights, ...episode(env, weights) };
+      }).sort((a, b) => b.reward - a.reward);
+      for (let i = 0; i < WEIGHTS; i++) {
+        const values = all.slice(0, ELITE).map(p => p.weights[i]);
+        mean[i] = meanOf(values);
+        spread[i] = Math.max(0.01, Math.sqrt(meanOf(values.map(x => (x - mean[i]) ** 2))));
+      }
+      if (all[0].reward > this.best.reward) this.best = all[0];
+      this.iteration++;
+    } };
+  return state;
+}
+
 let mujoco, sim = null, last = performance.now();
+let replay = null;  // the trained pull being shown: { env, weights, t }
 
 // Chain force over the last 10 s of simulated time
 const WINDOW = 10, history = [];  // [time (s), force (N)]
 let clock = 0;
-function drawPlot(dt) {
+function drawPlot(dt, force) {
   clock += dt;
-  history.push([clock, sim.force]);
+  history.push([clock, force]);
   while (history[0][0] < clock - WINDOW) history.shift();
   const hi = Math.max(1, Math.ceil(Math.max(...history.map(h => h[1])) / 500)) * 500;
   const x = t => 52 + (t - clock + WINDOW) / WINDOW * 416, y = v => 186 - v / hi * 170;
@@ -413,7 +524,14 @@ function drawPlot(dt) {
 }
 function frame(now) {
   const dt = Math.max(0, Math.min((now - last) / 1000, 0.05)); last = now;
-  if (document.getElementById('tests').hidden) {  // paused while the tests are open
+  if (document.getElementById('tests').hidden) playComparison(dt);
+  if (replay && document.getElementById('tests').hidden) {
+    replay.due += dt;
+    while (replay.due >= CONTROL && replay.t < EPISODE - 1e-9) { act(replay.env, replay.weights, replay.t); replay.t += CONTROL; replay.due -= CONTROL; }
+    const { q, L } = state(replay.env.sim);
+    shown = L; draw(q, L);
+    if (replay.t < EPISODE - 1e-9) drawPlot(dt, replay.env.sim.force);
+  } else if (document.getElementById('tests').hidden) {  // paused while the tests are open
     const k = document.getElementById('k');
     k.nextElementSibling.textContent = `${k.value} N/m`;
     sim.stiffness = +k.value;
@@ -427,10 +545,91 @@ function frame(now) {
     out.textContent = 'Manual pose (simulated: gravity, joint motors, seat resting on the rail)\n' + Object.keys(JOINTS).map(n => `${n} ${JOINTS[n][0](q).toFixed(0)}°`).join(', ') +
       `, Ankle ${feet.ankleAngle.toFixed(0)}°, Toe joint ${feet.toeAngle.toFixed(0)}°` +
       `\nChain force ${sim.force.toFixed(0)} N`;
-    drawPlot(dt);
+    drawPlot(dt, sim.force);
   }
   requestAnimationFrame(frame);
 }
+
+// Training panel: Train runs one CEM iteration per screen update; Replay shows the best pull
+const trainButton = document.getElementById('train'), replayButton = document.getElementById('replay'), rlText = document.getElementById('rltext');
+let learned = null;
+const line = (name, r) => `${name}: work ${r.work.toFixed(0)} J, effort ${r.effort.toFixed(1)}, reward ${r.reward.toFixed(0)}`;
+const report = () => rlText.textContent = `Iteration ${learned.run.iteration}/${ITERATIONS}\n${line('Linear Stroke', learned.run.linear)}\n${line('Best policy', learned.run.best)}`;
+trainButton.onclick = async () => {
+  trainButton.disabled = replayButton.disabled = true; replay = null; closeComparison();
+  if (learned) learned.env.sim.free();
+  const env = makeEnv();
+  learned = { env, run: trainer(env) };
+  report();
+  while (learned.run.iteration < ITERATIONS) {
+    await new Promise(done => setTimeout(done, 20));
+    learned.run.step(); report();
+  }
+  trainButton.disabled = replayButton.disabled = compareButton.disabled = false;
+};
+replayButton.onclick = () => {
+  learned.env.sim.reset();
+  replay = { env: learned.env, weights: learned.run.best.weights, t: 0, due: 0 };
+};
+for (const id of ['stroke', 'sliders', 'spring']) document.getElementById(id).addEventListener('input', () => replay = null);
+
+// ---- Comparison view: the linear Stroke (gray) and the trained pull (color) on top of each other, same clock
+const compareButton = document.getElementById('compare'), compareView = document.getElementById('cmp');
+const playButton = document.getElementById('play'), againButton = document.getElementById('again');
+const cmpCtx = compareView.querySelector('canvas').getContext('2d');
+let comparison = null;  // { a, b: recorded frames, t (s), playing }
+
+// Simulate one pull and keep a frame every CONTROL seconds
+function record(env, weights) {
+  env.sim.reset();
+  const grab = () => ({ ...state(env.sim), force: env.sim.force });
+  const frames = [grab()];
+  for (let k = 0; k < Math.round(EPISODE / CONTROL); k++) { act(env, weights, k * CONTROL); frames.push(grab()); }
+  return { frames, work: env.sim.work, effort: env.sim.effort, peak: Math.max(...frames.map(f => f.force)) };
+}
+
+function showComparison() {
+  const { a, b, t } = comparison, i = Math.min(a.frames.length - 1, Math.round(t / CONTROL));
+  draw(a.frames[i].q, a.frames[i].L, cmpCtx, 'ghost');
+  draw(b.frames[i].q, b.frames[i].L, cmpCtx, 'solid');
+  const hi = Math.ceil(Math.max(a.peak, b.peak, 1) / 250) * 250;
+  const x = s => 52 + s / EPISODE * 416, y = v => 186 - v / hi * 170;
+  let svg = '<svg viewBox="0 0 480 220">';
+  for (let n = 0; n <= 4; n++) svg += `<line x1="52" x2="468" y1="${y(hi * n / 4)}" y2="${y(hi * n / 4)}" stroke="#fff" opacity=".15"/><text x="46" y="${y(hi * n / 4) + 4}" text-anchor="end" opacity=".7">${Math.round(hi * n / 4)} N</text>`;
+  for (let n = 0; n <= 5; n++) svg += `<text x="${x(n * EPISODE / 5)}" y="202" text-anchor="middle" opacity=".7">${(n * EPISODE / 5).toFixed(1)}</text>`;
+  svg += '<text x="260" y="218" text-anchor="middle" opacity=".7">time (s)</text>';
+  for (const [run, color] of [[a, '#8b93a1'], [b, '#3987e5']])
+    svg += `<path d="M${run.frames.map((f, k) => `${x(k * CONTROL).toFixed(1)} ${y(f.force).toFixed(1)}`).join('L')}" fill="none" stroke="${color}" stroke-width="2.5"/>`;
+  svg += `<line x1="${x(t)}" x2="${x(t)}" y1="16" y2="186" stroke="#fff" opacity=".5"/>`;
+  document.getElementById('cmpplot').innerHTML = svg + '</svg>';
+  document.getElementById('cmptime').textContent = `${t.toFixed(2)} s`;
+  playButton.textContent = comparison.playing ? 'Pause' : 'Play';
+}
+
+function playComparison(dt) {
+  if (!comparison || !comparison.playing) return;
+  comparison.t = Math.min(EPISODE, comparison.t + dt);
+  if (comparison.t >= EPISODE) comparison.playing = false;
+  showComparison();
+}
+
+const closeComparison = () => { comparison = null; compareView.hidden = true; compareButton.disabled = true; };
+compareButton.onclick = () => {
+  replay = null;
+  comparison = { a: record(learned.env, new Array(WEIGHTS).fill(0)), b: record(learned.env, learned.run.best.weights), t: 0, playing: true };
+  const row = (name, r) => `<tr><td>${name}</td><td>${r.peak.toFixed(0)} N</td><td>${r.work.toFixed(0)} J</td><td>${r.effort.toFixed(1)}</td></tr>`;
+  document.getElementById('cmptable').innerHTML = '<tr><th></th><th>Peak force</th><th>Work</th><th>Effort</th></tr>' +
+    row('Linear Stroke (gray)', comparison.a) + row('Trained pull (color)', comparison.b);
+  compareView.hidden = false;
+  showComparison();
+  compareView.scrollIntoView({ behavior: 'smooth' });
+};
+playButton.onclick = () => {
+  if (comparison.t >= EPISODE) comparison.t = 0;
+  comparison.playing = !comparison.playing;
+  showComparison();
+};
+againButton.onclick = () => { comparison.t = 0; comparison.playing = true; showComparison(); };
 
 // ---- Unit tests: run in the browser
 const check = (ok, message) => { if (!ok) throw new Error(message); };
@@ -522,6 +721,19 @@ function unitTests() {
       first.forEach((g, i) => near(turn(s.data.qpos[i] - g) * deg, 0, 3, `joint ${i + 1} error (°)`));
     } finally { s.free(); stroke.value = was; stroke.nextElementSibling.textContent = `${was}%`; inputs.forEach((i, k) => i.value = before[k]); pose(); }
   });
+  test('Learning: zero weights give the linear Stroke; training never lowers the best reward', () => {
+    const env = makeEnv();
+    try {
+      const run = trainer(env);
+      near(episode(env, new Array(WEIGHTS).fill(0)).reward, run.linear.reward, 1e-6, 'repeatable reward');
+      check(run.linear.work > 100, `work of the linear Stroke: ${run.linear.work.toFixed(0)} J`);
+      run.step(); run.step();
+      check(run.best.reward >= run.linear.reward, 'best reward fell');
+      const linear = record(env, new Array(WEIGHTS).fill(0));
+      near(linear.frames.length, Math.round(EPISODE / CONTROL) + 1, 0, 'recorded frames');
+      near(linear.work, run.linear.work, 1e-6, 'comparison work (J)');
+    } finally { env.sim.free(); }
+  });
   return tests;
 }
 
@@ -557,7 +769,7 @@ testsPanel.onclick = e => { if (e.target === testsPanel) testsPanel.hidden = tru
 try {
   mujoco = await loadMujoco();
   sim = makeSim(mujoco, body);
-  runButton.disabled = false; summary.textContent = 'Ready.';
+  runButton.disabled = false; trainButton.disabled = false; summary.textContent = 'Ready.';
   requestAnimationFrame(frame);
 } catch (err) {
   console.error(err);
