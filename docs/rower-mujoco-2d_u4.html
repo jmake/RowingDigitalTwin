@@ -12,7 +12,10 @@
   select { padding: 8px; border: 0; border-radius: 6px; background: #3a4150; color: #fff; font: inherit; }
   section { margin-top: 16px; border-top: 1px solid #3a4150; }
   h2 { font-size: 16px; }
-  #sliders label { display: grid; grid-template-columns: 80px 1fr 48px; gap: 8px; align-items: center; margin-top: 10px; }
+  #info summary { padding: 8px 0; cursor: pointer; }
+  #plot svg { display: block; width: 100%; height: auto; fill: #fff; font: 12px system-ui, sans-serif; }
+  #spring label { grid-template-columns: 80px 1fr 90px !important; }
+  #sliders label, #spring label { display: grid; grid-template-columns: 80px 1fr 48px; gap: 8px; align-items: center; margin-top: 10px; }
   #menu { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 10; }
   #burger { display: block; margin-left: auto; width: 52px; height: 52px; border-radius: 50%; padding: 0; font-size: 22px; line-height: 1; box-shadow: 0 4px 16px #000a; }
   #panel { position: absolute; bottom: calc(100% + 8px); right: 0; min-width: 180px; padding: 8px; border-radius: 8px; background: #2d3340; box-shadow: 0 8px 24px #0008; }
@@ -44,7 +47,15 @@
   <div id="sim">
   <canvas width="960" height="540"></canvas>
   <div id="sliders"></div>
-  <pre id="out">Loading MuJoCo...</pre>
+  <div id="spring"><label>Spring<input type="range" id="k" min="100" max="1000" step="5" value="735"><span></span></label></div>
+  <details id="info">
+    <summary>Details</summary>
+    <pre id="out">Loading MuJoCo...</pre>
+  </details>
+  <section>
+    <h2>Chain force vs time</h2>
+    <div id="plot"></div>
+  </section>
   <section>
     <h2>Highlighted joint</h2>
     <label>Joint <select id="joint"></select></label>
@@ -173,6 +184,7 @@ function pose() {
 // hip) rests on the rail by contact. No equality constraints, no loops. The sliders set the joint motor targets
 const BODY_MASS = 75, SEAT_MASS = 1.5, HANDLE_MASS = 0.6;  // kg (assumed)
 const SEAT_R = 0.1;                                        // m: the rail surface is this far below the hip
+const CHAIN_K = 735;                                       // N/m: spring at the chain point, pull only (slider start)
 const SPEED = 1.5;                                         // rad/s: how fast the motor targets move
 function xml(L) {  // segment masses and centres: de Leva (1996), rounded; both arms and legs combined
   const toe = toeJoint(L);
@@ -181,7 +193,7 @@ function xml(L) {  // segment masses and centres: de Leva (1996), rounded; both 
       <inertial pos="${com} 0 0" mass="${mass}" diaginertia="0.01 ${(mass * (0.3 * length) ** 2 + 0.005).toFixed(4)} ${(mass * (0.3 * length) ** 2 + 0.005).toFixed(4)}"/>${inner}
     </body>`;
   const m = share => +(share * BODY_MASS).toFixed(3);
-  const fore = part('fore', L.upper, 'elbow', m(0.0446) + HANDLE_MASS, 0.78 * L.fore, L.fore, '');
+  const fore = part('fore', L.upper, 'elbow', m(0.0446) + HANDLE_MASS, 0.78 * L.fore, L.fore, `<site name="handle" pos="${L.fore} 0 0"/>`);
   const upper = part('upper', L.trunk, 'shoulder', m(0.0542), 0.577 * L.upper, L.upper, fore);
   const trunk = part('trunk', L.thigh, 'hip', m(0.504), L.trunk * (0.4346 * 0.45 + 0.0694 * 1.35) / 0.504, L.trunk, upper);
   const seat = `<geom name="seat" type="sphere" size="${SEAT_R}" pos="${L.thigh} 0 0" mass="${SEAT_MASS}" contype="1" conaffinity="1"/>`;
@@ -193,8 +205,10 @@ function xml(L) {  // segment masses and centres: de Leva (1996), rounded; both 
   <default><joint type="hinge" axis="0 -1 0"/><position kp="4000" kv="300"/></default>
   <worldbody>
     <geom name="rail" type="box" pos="-0.175 0 ${L.hipY - SEAT_R - 0.02}" size="0.725 0.05 0.02" condim="1"/>
+    <site name="outlet" pos="${OUT[0]} 0 ${OUT[1]}"/>
     <body name="toes" pos="${toe[0]} 0 ${toe[1]}">${foot}</body>
   </worldbody>
+  <tendon><spatial name="chain" stiffness="${CHAIN_K}" springlength="0 10"><site site="handle"/><site site="outlet"/></spatial></tendon>
   <actuator>${['toe', 'ankle', 'knee', 'hip', 'shoulder', 'elbow'].map(n => `<position name="${n}" joint="${n}"/>`).join('')}</actuator>
 </mujoco>`;
 }
@@ -222,7 +236,10 @@ function makeSim(mujoco, L) {
   const goal = targets(pose());
   data.qpos.set(goal); data.ctrl.set(goal);
   mujoco.mj_forward(model, data);
-  return { L, model, data,
+  let rest = 10;  // m: longer than this, the spring pulls (set below; 10 = slack while the body settles)
+  const sim = { L, model, data,
+    get force() { return model.tendon_stiffness[0] * Math.max(0, data.ten_length[0] - rest); },
+    set stiffness(k) { model.tendon_stiffness[0] = k; },
     run(goal, seconds) {  // move the motor targets toward the goal and simulate
       const h = 0.002;
       for (let k = 0; k < Math.round(seconds / h); k++) {
@@ -231,6 +248,11 @@ function makeSim(mujoco, L) {
       }
     },
     free() { data.delete(); model.delete(); } };
+  sim.run(goal, 2);  // settle under gravity, then take this length as zero force
+  mujoco.mj_forward(model, data);
+  rest = data.ten_length[0];
+  model.tendon_lengthspring[1] = rest;
+  return sim;
 }
 
 function draw(q, L) {
@@ -293,15 +315,37 @@ function draw(q, L) {
 }
 
 let mujoco, sim = null, last = performance.now();
+
+// Chain force over the last 10 s of simulated time
+const WINDOW = 10, history = [];  // [time (s), force (N)]
+let clock = 0;
+function drawPlot(dt) {
+  clock += dt;
+  history.push([clock, sim.force]);
+  while (history[0][0] < clock - WINDOW) history.shift();
+  const hi = Math.max(1, Math.ceil(Math.max(...history.map(h => h[1])) / 500)) * 500;
+  const x = t => 52 + (t - clock + WINDOW) / WINDOW * 416, y = v => 186 - v / hi * 170;
+  let svg = '<svg viewBox="0 0 480 220">';
+  for (let i = 0; i <= 5; i++) svg += `<line x1="52" x2="468" y1="${y(hi * i / 5)}" y2="${y(hi * i / 5)}" stroke="#fff" opacity=".15"/><text x="46" y="${y(hi * i / 5) + 4}" text-anchor="end" opacity=".7">${hi * i / 5} N</text>`;
+  for (let ago = 0; ago <= WINDOW; ago += 2) svg += `<text x="${x(clock - ago)}" y="202" text-anchor="middle" opacity=".7">${ago ? -ago : 0}</text>`;
+  svg += '<text x="260" y="218" text-anchor="middle" opacity=".7">time (s), 0 = now</text>';
+  svg += `<path d="M${history.map(([t, v]) => `${x(t).toFixed(1)} ${y(v).toFixed(1)}`).join('L')}" fill="none" stroke="#3987e5" stroke-width="2"/>`;
+  document.getElementById('plot').innerHTML = svg + '</svg>';
+}
 function frame(now) {
   const dt = Math.max(0, Math.min((now - last) / 1000, 0.05)); last = now;
   if (document.getElementById('tests').hidden) {  // paused while the tests are open
+    const k = document.getElementById('k');
+    k.nextElementSibling.textContent = `${k.value} N/m`;
+    sim.stiffness = +k.value;
     sim.run(targets(pose()), dt);
     const { q, L } = state(sim);
     shown = L;
     draw(q, L);
     out.textContent = 'Manual pose (simulated: gravity, joint motors, seat resting on the rail)\n' + Object.keys(JOINTS).map(n => `${n} ${JOINTS[n][0](q).toFixed(0)}°`).join(', ') +
-      `, Ankle ${feet.ankleAngle.toFixed(0)}°, Toe joint ${feet.toeAngle.toFixed(0)}°`;
+      `, Ankle ${feet.ankleAngle.toFixed(0)}°, Toe joint ${feet.toeAngle.toFixed(0)}°` +
+      `\nChain force ${sim.force.toFixed(0)} N`;
+    drawPlot(dt);
   }
   requestAnimationFrame(frame);
 }
@@ -351,6 +395,15 @@ function unitTests() {
       goal.forEach((g, i) => near(turn(s.data.qpos[i] - g) * deg, 0, 3, `joint ${i + 1} error (°)`));
     } finally { s.free(); pose(); }
   });
+  test('Chain spring: no force at the start pose, pull when the trunk leans back', () => {
+    const s = makeSim(mujoco, body), goal = targets(pose());
+    try {
+      near(s.force, 0, 1, 'force at the start (N)');
+      goal[3] += 30 / deg;  // hip opens 30°
+      s.run(goal, 3);
+      check(s.force > 50 && Number.isFinite(s.force), `force leaning back: ${s.force.toFixed(0)} N`);
+    } finally { s.free(); pose(); }
+  });
   return tests;
 }
 
@@ -391,6 +444,7 @@ try {
 } catch (err) {
   console.error(err);
   out.textContent = `Simulation failed: ${err.message || err}`;
+  document.getElementById('info').open = true;
 }
 </script>
 </body>
