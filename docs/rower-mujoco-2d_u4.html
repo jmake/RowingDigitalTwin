@@ -38,9 +38,14 @@
   main { padding-bottom: 80px; }  /* room for the floating menu */
   [hidden] { display: none !important; }
   section { margin-top: 0; border-top: 0; }
-  #tabs { display: grid; grid-template-columns: repeat(3, 1fr); margin: 10px 0 12px; border-bottom: 1px solid #3a4150; }
+  #tabs { display: grid; grid-template-columns: repeat(4, 1fr); margin: 10px 0 12px; border-bottom: 1px solid #3a4150; }
   #tabs button { margin: 0 0 -1px; padding: 12px 0 10px; font-size: 16px; background: none; border-radius: 0; color: #8b93a1; border-bottom: 3px solid transparent; cursor: pointer; }
   #tabs button[aria-pressed=true] { color: #fff; font-weight: 600; border-bottom-color: #3987e5; }
+  #about summary { padding: 10px 0; cursor: pointer; font-weight: 600; border-top: 1px solid #3a4150; }
+  #about table { width: 100%; border-collapse: collapse; margin: 0 0 10px; }
+  #about td, #about th { padding: 5px 8px 5px 0; text-align: left; vertical-align: top; border-bottom: 1px solid #2d3340; }
+  #about a { color: #6fb1ff; }
+  #about ul { padding-left: 18px; } #about li { margin-bottom: 8px; }
   .bar { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
   .bar button { margin: 0; min-width: 56px; font-size: 18px; }
   .bar input { flex: 1; }
@@ -67,6 +72,7 @@
     <button type="button" data-view="results" aria-pressed="true">Results</button>
     <button type="button" data-view="move" aria-pressed="false">Move</button>
     <button type="button" data-view="learn" aria-pressed="false">Learn</button>
+    <button type="button" data-view="about" aria-pressed="false">About</button>
   </nav>
 
   <section id="cmp">
@@ -101,6 +107,53 @@
       <summary>Details</summary>
       <p>Learns 2 full strokes (pull 0.85 s, return 1.47 s), with the flywheel already turning (drag factor 130). Reward = work on the chain − 10 × joint effort, minus penalties for not ending at the initial position and for the handle going into the trunk or legs.</p>
       <pre id="rltext"></pre>
+    </details>
+  </section>
+
+  <section id="about" hidden>
+    <h2>About</h2>
+    <p>A side view of a person rowing on a Concept2 RowErg, simulated with physics in the browser. The computer then learns a better stroke.</p>
+    <details>
+      <summary>Implementation</summary>
+      <table><tr><th>Part</th><th>How</th></tr><tr><td>Physics</td><td>MuJoCo 4.2.0 (WebAssembly), time step 0.002 s</td></tr><tr><td>Code</td><td>One HTML file, plain JavaScript</td></tr><tr><td>Body</td><td>Flat side view; both arms and both legs combined. One chain of joints: toes, ankle, knee, hip, shoulder, elbow</td></tr><tr><td>Seat</td><td>Rests on the rail by contact, no friction; lower rollers hold it down</td></tr><tr><td>Feet</td><td>Toes fixed on the footplate; the heel can lift</td></tr><tr><td>Motors</td><td>One per joint (the toe joint is free); strength depends on angle and speed</td></tr><tr><td>Not modeled</td><td>Collisions between body parts; the chain return cord</td></tr></table>
+    </details>
+    <details>
+      <summary>Body</summary>
+      <table><tr><th>Parameter</th><th>Value</th></tr><tr><td>Body mass</td><td>75 kg (assumed)</td></tr><tr><td>Height, for joint strength</td><td>1.80 m (assumed)</td></tr><tr><td>Seat mass</td><td>1.5 kg (assumed)</td></tr><tr><td>Handle mass</td><td>0.6 kg (assumed)</td></tr><tr><td>Mass share: trunk and head</td><td>50.4 %</td></tr><tr><td>Mass share: thighs / shins / feet</td><td>28.3 / 8.7 / 2.7 %</td></tr><tr><td>Mass share: upper arms / forearms and hands</td><td>5.4 / 4.5 %</td></tr></table>
+      <table id="lengths"></table>
+    </details>
+    <details>
+      <summary>Joints and motors</summary>
+      <table><tr><th>Parameter</th><th>Value</th></tr><tr><td>Position control</td><td>stiffness 4000, damping 300</td></tr><tr><td>Fastest target change</td><td>360°/s (assumed)</td></tr><tr><td>Ankle flexion limit</td><td>24° (assumed)</td></tr><tr><td>Toe joint damping</td><td>3 N·m·s/rad (assumed)</td></tr></table>
+      <p>Peak torque, both sides together:</p>
+      <table><tr><th>Joint</th><th>Source</th></tr><tr><td>Hip, knee, ankle</td><td>Anderson 2007 (changes with angle and speed)</td></tr><tr><td>Elbow: 100 N·m straighten, 117 N·m bend</td><td>Lategan elbow norms</td></tr><tr><td>Shoulder: 174 N·m back, 161 N·m forward</td><td>Lategan 2011</td></tr><tr><td>Shoulder and elbow speed effect</td><td>Assumed, same shape as the hip</td></tr></table>
+    </details>
+    <details>
+      <summary>Flywheel and chain</summary>
+      <p>I · dω/dt = F·r − k·ω²<br>F = 20000·stretch + 300·slip (pull only)</p>
+      <table><tr><th>Parameter</th><th>Value</th></tr><tr><td>Inertia I</td><td>0.1001 kg·m²</td></tr><tr><td>Sprocket radius r</td><td>1.4 cm (14 teeth, 1/4 inch chain)</td></tr><tr><td>Drag factor (k × 10⁶)</td><td>130; adjustable 70–230</td></tr><tr><td>Chain stiffness / damping</td><td>20000 N/m / 300 N·s/m (assumed)</td></tr><tr><td>One-way clutch</td><td>The chain drives on the pull; the flywheel spins freely on the return</td></tr></table>
+    </details>
+    <details>
+      <summary>Stroke</summary>
+      <table><tr><th>Joint</th><th>Start → end</th><th>Part of the pull</th></tr><tr><td>Knee</td><td>47° → 178°</td><td>0–65 %</td></tr><tr><td>Trunk</td><td>60° → 135°</td><td>30–80 %</td></tr><tr><td>Shoulder</td><td>79° → −44°</td><td>55–100 %</td></tr><tr><td>Elbow</td><td>161° → 60°</td><td>55–100 %</td></tr></table>
+      <p>Pull 0.85 s, return 1.47 s (Černe 2013, 26 strokes/min). The overlaps are assumed.</p>
+    </details>
+    <details>
+      <summary>Learning</summary>
+      <table><tr><th>Parameter</th><th>Value</th></tr><tr><td>Method</td><td>Cross-Entropy Method</td></tr><tr><td>What is learned</td><td>72 weights that adjust ankle, knee, hip and arm timing</td></tr><tr><td>Inputs</td><td>18: time, chain force and speed, flywheel speed, joint angles and speeds</td></tr><tr><td>Attempts per round / best kept</td><td>32 / 8</td></tr><tr><td>Rounds</td><td>30</td></tr><tr><td>Strokes per attempt</td><td>2</td></tr><tr><td>Decision interval</td><td>0.02 s</td></tr><tr><td>Random seed</td><td>1</td></tr><tr><td>Score</td><td>work (J) − 10 × effort − 100 × joint error² at the end − 100000 × handle depth inside the body (m·s)</td></tr><tr><td>Effort</td><td>sum of (joint torque / 100 N·m)² over time</td></tr><tr><td>Body half depth: trunk / thigh / shin</td><td>12.5 / 8 / 5.5 cm (assumed)</td></tr></table>
+    </details>
+    <details>
+      <summary>References</summary>
+      <ul>
+        <li>Anderson, Madigan, Nussbaum (2007). Maximum voluntary joint torque as a function of joint angle and angular velocity. J Biomech 40:3105–3113. <a href="https://doi.org/10.1016/j.jbiomech.2007.03.022" target="_blank" rel="noopener">Link</a></li>
+        <li>Černe, Kamnik, Vesnicer, Žganec Gros, Munih (2013). Differences between elite, junior and non-rowers in kinematic and kinetic parameters during ergometer rowing. Human Movement Science 32:691–707.</li>
+        <li>de Leva (1996). Adjustments to Zatsiorsky-Seluyanov’s segment inertia parameters. J Biomech 29:1223–1230. <a href="https://doi.org/10.1016/0021-9290(95)00178-6" target="_blank" rel="noopener">Link</a></li>
+        <li>Lategan (2011). Isokinetic norms for ankle, knee, shoulder and forearm muscles in young South African men. Isokinetics and Exercise Science 19:23–32. <a href="https://core.ac.uk/download/18221053.pdf" target="_blank" rel="noopener">Link</a></li>
+        <li>Lategan. Normative isokinetic peak torque values for elbow flexion and extension in young South African men. <a href="https://ajol.info/index.php/ajpherd/article/view/24648" target="_blank" rel="noopener">Link</a></li>
+        <li>Rubinstein (1999). The cross-entropy method for combinatorial and continuous optimization. Methodology and Computing in Applied Probability 1:127–190. <a href="https://doi.org/10.1023/A:1010091220143" target="_blank" rel="noopener">Link</a></li>
+        <li>Concept2 forum: flywheel inertia and drag factor range. <a href="https://c2forum.com/viewtopic.php?p=558795" target="_blank" rel="noopener">Link</a></li>
+        <li>MuJoCo physics engine. <a href="https://mujoco.org" target="_blank" rel="noopener">Link</a></li>
+      </ul>
     </details>
   </section>
 
@@ -221,6 +274,10 @@ stroke.oninput = () => {
   }
 };
 
+document.getElementById('lengths').innerHTML = '<tr><th>Length</th><th>Value</th></tr>' +
+  [['Trunk', body.trunk], ['Thigh', body.thigh], ['Shin', body.shin], ['Upper arm', body.upper], ['Forearm to handle', body.fore]]
+    .map(([n, v]) => `<tr><td>${n}</td><td>${(v * 100).toFixed(1)} cm</td></tr>`).join('');
+
 // Toe joint on the footplate, placed from the model's ankle
 const toeJoint = L => [L.ankle[0] + FOOT * Math.cos(PLATE), L.ankle[1] + FOOT * Math.sin(PLATE)];
 
@@ -298,7 +355,7 @@ function torqueLimits(a, w) {
     [legTorque(CURVES.dorsiFlexion, ankle, ANKLE, -w[1], 1.05), legTorque(CURVES.plantarFlexion, ankle, ANKLE, w[1], 1.05)],
     [legTorque(CURVES.kneeExtension, knee, KNEE, -w[2], 1.31), legTorque(CURVES.kneeFlexion, knee, KNEE, w[2], 1.31)],
     [legTorque(CURVES.hipFlexion, hip, HIP, -w[3], 1.05), legTorque(CURVES.hipExtension, hip, HIP, w[3], 1.05)],
-    [arm(174, -w[4]), arm(171, w[4])],                                                               // shoulder: extension, flexion
+    [arm(174, -w[4]), arm(161, w[4])],                                                               // shoulder: extension, flexion
     [arm(100, -w[5]), arm(117, w[5])]                                                                // elbow: extension, flexion
   ].map(([down, up]) => [-down, up]);
 }
@@ -616,7 +673,7 @@ function frame(now) {
 }
 
 // Weights already trained with the Train button (30 iterations), so the comparison is ready when the page opens
-const TRAINED = [0.08616137645244971,-0.018084412756543662,-0.011723581614139519,0.09074087371670347,-0.07854811601957495,-0.0400307678720834,0.051808843626516554,0.03082038912304992,-0.12838415622282404,-0.10481456119541266,-0.07030871895721014,-0.053419624973715156,0.06429029476081079,0.03540529595842402,0.08893976025169911,0.09115323413022326,0.05297050877972646,0.004047460595658255,-0.05809435475084147,0.0852526814012428,-0.03780733648570429,-0.030205654201472157,0.14317301378497332,0.0043904252037304525,-0.015524713352985484,-0.009117490435343083,0.03006808249884355,0.3583936826464781,0.002648476327729538,-0.049689412931289506,0.042634717090339586,0.048050954233735725,-0.05189049190684772,0.042567141611127596,0.041459909193003734,0.0486593954554773,-0.1703231275968076,0.024689041703139736,-0.11966602957722527,0.09859084703058872,-0.007702916069269591,0.14989057253350108,0.008488969164130758,-0.1272198088894123,0.10998008197614706,-0.0017271970912662825,-0.0901106377517156,-0.0951047567244566,-0.05709321377908812,0.263661421368908,0.05106315579991201,-0.10870582759637343,0.12697865374600495,0.031032165512334627,-0.11085300804844657,-0.05146316439653761,0.0169550265270113,0.04354234753258947,0.048652719358400855,-0.05291114416573314,0.09812993845120216,0.14069666637197348,0.021310421053285858,0.07402294349749475,-0.1402331090413887,0.0076164296502255705,-0.08594661148726232,0.0242311988371722,-0.09110574771446399,0.02065415255430714,0.035276501354894935,-0.031677958085962535];
+const TRAINED = [0.13548365065555884,-0.02990634561234763,-0.12022704505728748,-0.05603655639850305,-0.014600823249197915,-0.13473867052408464,0.10530460901298881,0.011915471070384619,-0.17637413637677968,-0.08764889350900608,-0.0036384806970011247,0.04000738710437382,0.09942680790287521,-0.008417180913083563,0.000755121463921319,-0.004223864976481822,-0.1417094796844863,0.018316520933339495,-0.02424259183283167,-0.02459096129349852,-0.06301425857253533,-0.016738457150624695,0.14818741622079595,0.008870014336816077,-0.026409405344682686,0.005313046599501688,0.09099708986403382,0.0847984233178616,-0.048621212124686376,-0.01826543487968977,0.07092834703301919,0.08042685542370562,-0.12791722285629392,0.043240286614506296,0.05510398398030073,0.017528590584353177,-0.09545724855523888,-0.030535962568524613,-0.07555367153680499,0.07711359824372976,0.007435039948544094,0.08978028770297426,0.026479941455998007,0.012474639677140268,0.16647263448525576,0.012888055193800384,-0.08156605944910461,-0.08428131968475797,-0.08290857818205484,0.10880931840920587,0.18870389913284577,-0.1288689039180477,0.04288493881029642,0.08043001060629568,-0.14408543206519253,-0.04175258150553441,0.01825201636067487,0.14088983119458942,0.12036111381314818,-0.011575809965082466,0.02485061079272717,-0.1475866999176543,0.10588076414277406,0.13684563239510572,-0.139627767420647,-0.030381578571650046,-0.022297467819515835,0.027905217621472047,0.042878146350419324,0.005124563781726229,0.03305521289791839,0.0295965320611908];
 
 // Training panel: Train runs one CEM iteration per screen update; Replay shows the best pull
 const trainButton = document.getElementById('train'), replayButton = document.getElementById('replay'), rlText = document.getElementById('rltext');
@@ -737,7 +794,8 @@ function showView(view) {
   for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-pressed', b.dataset.view === view);
   const results = view === 'results';
   document.getElementById('cmpcanvas').hidden = document.getElementById('cmp').hidden = !results;
-  document.getElementById('live').hidden = document.getElementById('force').hidden = results;
+  document.getElementById('live').hidden = document.getElementById('force').hidden = results || view === 'about';
+  document.getElementById('about').hidden = view !== 'about';
   document.getElementById('controls').hidden = view !== 'move';
   document.getElementById('rl').hidden = view !== 'learn';
   if (view !== 'learn') replay = null;
