@@ -46,6 +46,10 @@
   #about td, #about th { padding: 5px 8px 5px 0; text-align: left; vertical-align: top; border-bottom: 1px solid #2d3340; }
   #about a { color: #6fb1ff; }
   #about ul { padding-left: 18px; } #about li { margin-bottom: 8px; }
+  /* keep the movement and the force curve on screen together */
+  #cmpcanvas { width: min(100%, 70vh); margin: auto; }
+  #cmpshape { max-width: 76vh; margin: 8px auto 0; }
+  .key { margin: 4px 0; text-align: center; font-size: 12px; color: #b7bdc8; }
   .bar { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
   .bar button { margin: 0; min-width: 56px; font-size: 18px; }
   .bar input { flex: 1; }
@@ -78,15 +82,16 @@
   <section id="cmp">
     <div class="bar"><label for="model">Model</label><select id="model" style="flex:1"></select></div>
     <div class="bar"><button id="play" type="button" aria-label="Play">▶</button><input type="range" id="time" min="0" step="0.02" value="0" aria-label="Time"><span id="cmptime"></span></div>
-    <p>Gray = before training &nbsp; Color = after training</p>
+    <div id="cmpshape"></div>
+    <p class="key">Force vs handle travel · Gray: before · Blue: after · Red dashed: real rower</p>
+    <p>Figures: gray = before training, color = after training</p>
     <div id="big">Loading...</div>
     <h2>Force over time</h2>
     <div id="cmpplot"></div>
     <details>
       <summary>Details</summary>
       <table id="cmptable"></table>
-      <p>Force vs handle travel. Last pull of each run. Red dashed: real rower (Černe 2013, rower E5, 26 strokes/min).</p>
-      <div id="cmpshape"></div>
+      <p>Force vs handle travel shows the last pull of each run. The real rower is Černe 2013, rower E5, 26 strokes/min.</p>
     </details>
   </section>
 
@@ -728,8 +733,6 @@ trainButton.onclick = async () => {
   MODELS[mine] = learned.run.best.weights;
   modelList.value = mine;
   compare();
-  comparison.playing = false;
-  showComparison();
 };
 replayButton.onclick = () => {
   learned.env.sim.reset();
@@ -797,8 +800,7 @@ function showComparison() {
 
 function playComparison(dt) {
   if (!comparison || !comparison.playing) return;
-  comparison.t = Math.min(EPISODE, comparison.t + dt);
-  if (comparison.t >= EPISODE) comparison.playing = false;
+  comparison.t = (comparison.t + dt) % EPISODE;  // loop
   showComparison();
 }
 
@@ -827,8 +829,6 @@ modelList.onchange = () => {
   replay = null;
   learned.run.best = { weights: MODELS[modelList.value] };
   compare();
-  comparison.playing = false;
-  showComparison();
 };
 
 // Tabs: Results (comparison), Move (sliders), Learn (training)
@@ -841,7 +841,7 @@ function showView(view) {
   document.getElementById('controls').hidden = view !== 'move';
   document.getElementById('rl').hidden = view !== 'learn';
   if (view !== 'learn') replay = null;
-  if (!results && comparison) { comparison.playing = false; showComparison(); }
+  if (comparison) { comparison.playing = results; showComparison(); }  // plays by itself on Results
 }
 for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => showView(b.dataset.view);
 
@@ -852,8 +852,6 @@ function showTrained() {
   rlText.textContent = 'Shown on opening: neural network trained with TensorFlow.js (see About).';
   replayButton.disabled = false;
   compare();
-  comparison.playing = false;
-  showComparison();
 }
 
 // ---- Unit tests: run in the browser
