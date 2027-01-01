@@ -15,7 +15,7 @@
   #info summary, #more summary, #rl summary { padding: 8px 0; cursor: pointer; }
   #cmptable { border-collapse: collapse; margin-bottom: 8px; }
   #cmptable td, #cmptable th { padding: 4px 10px 4px 0; text-align: left; }
-  #cmpplot svg, #plot svg { display: block; width: 100%; height: auto; fill: #fff; font: 12px system-ui, sans-serif; }
+  #cmpshape svg, #cmpplot svg, #plot svg { display: block; width: 100%; height: auto; fill: #fff; font: 12px system-ui, sans-serif; }
   #spring label { grid-template-columns: 80px 1fr 90px !important; }
   #sliders label, #spring label, #stroke label { display: grid; grid-template-columns: 80px 1fr 48px; gap: 8px; align-items: center; margin-top: 10px; }
   #menu { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 10; }
@@ -36,6 +36,20 @@
   button:disabled { opacity: .35; }
   pre { font: 13px ui-monospace, monospace; white-space: pre-wrap; }
   main { padding-bottom: 80px; }  /* room for the floating menu */
+  [hidden] { display: none !important; }
+  section { margin-top: 0; border-top: 0; }
+  #tabs { display: grid; grid-template-columns: repeat(3, 1fr); margin: 10px 0 12px; border-bottom: 1px solid #3a4150; }
+  #tabs button { margin: 0 0 -1px; padding: 12px 0 10px; font-size: 16px; background: none; border-radius: 0; color: #8b93a1; border-bottom: 3px solid transparent; cursor: pointer; }
+  #tabs button[aria-pressed=true] { color: #fff; font-weight: 600; border-bottom-color: #3987e5; }
+  .bar { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+  .bar button { margin: 0; min-width: 56px; font-size: 18px; }
+  .bar input { flex: 1; }
+  #big { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+  #big div { padding: 10px; border-radius: 8px; background: #2d3340; }
+  #big b { display: block; font-size: 26px; }
+  #big small { color: #b7bdc8; }
+  #cmp summary, #joints { cursor: pointer; padding: 8px 0; }
+  #joints { display: block; cursor: auto; margin-top: 10px; }
 </style>
 </head>
 <body>
@@ -47,39 +61,56 @@
     </div>
   </nav>
   <div id="sim">
-  <canvas width="960" height="540"></canvas>
-  <section id="controls">
-  <div id="stroke"><label>Stroke<input type="range" id="s" min="0" max="100" value="0"><span>0%</span></label></div>
-  <details id="more">
-    <summary>Sliders</summary>
-  <div id="sliders"></div>
-  <div id="spring"><label>Spring<input type="range" id="k" min="100" max="1000" step="5" value="735"><span></span></label><label>Fade<input type="range" id="f" min="0" max="10" step="0.5" value="1"><span></span></label></div>
-  </details>
-  <details id="rl">
-    <summary>Reinforcement learning</summary>
-    <p>Learns one pull (1 s, spring fixed). Reward = work on the chain − 10 × joint effort.</p>
-    <button id="train" type="button" disabled>Train</button> <button id="replay" type="button" disabled>Replay best pull</button> <button id="compare" type="button" disabled>Compare</button>
-    <pre id="rltext"></pre>
-  </details>
-  <details id="info">
-    <summary>Details</summary>
-    <pre id="out">Loading MuJoCo...</pre>
-  </details>
-  </section>
-  <section id="cmp" hidden>
-    <h2>Comparison: linear Stroke (gray) vs trained pull (color)</h2>
-    <canvas width="960" height="540"></canvas>
-    <p><button id="play" type="button">Play</button> <button id="again" type="button">Restart</button> <span id="cmptime"></span></p>
-    <table id="cmptable"></table>
+  <canvas id="live" width="960" height="540" hidden></canvas>
+  <canvas id="cmpcanvas" width="960" height="540"></canvas>
+  <nav id="tabs">
+    <button type="button" data-view="results" aria-pressed="true">Results</button>
+    <button type="button" data-view="move" aria-pressed="false">Move</button>
+    <button type="button" data-view="learn" aria-pressed="false">Learn</button>
+  </nav>
+
+  <section id="cmp">
+    <div class="bar"><button id="play" type="button" aria-label="Play">▶</button><input type="range" id="time" min="0" step="0.02" value="0" aria-label="Time"><span id="cmptime"></span></div>
+    <p>Gray = before training &nbsp; Color = after training</p>
+    <div id="big">Loading...</div>
+    <h2>Force over time</h2>
     <div id="cmpplot"></div>
+    <details>
+      <summary>Details</summary>
+      <table id="cmptable"></table>
+      <p>Force vs handle travel. Last pull of each run. Red dashed: real rower (Černe 2013, rower E5, 26 strokes/min).</p>
+      <div id="cmpshape"></div>
+    </details>
   </section>
-  <section>
-    <h2>Chain force vs time</h2>
+
+  <section id="controls" hidden>
+    <div id="stroke"><label>Stroke<input type="range" id="s" min="0" max="100" value="0"><span>0%</span></label></div>
+    <details id="more">
+      <summary>Each joint</summary>
+      <div id="sliders"></div>
+      <div id="spring"><label>Drag factor<input type="range" id="df" min="70" max="230" step="5" value="130"><span></span></label></div>
+      <label id="joints">Highlight joint <select id="joint"></select></label>
+    </details>
+  </section>
+
+  <section id="rl" hidden>
+    <p>The computer practices rowing and improves. It takes about a minute.</p>
+    <button id="train" type="button" disabled>Start</button> <button id="replay" type="button" disabled>Watch</button>
+    <p id="progress"></p>
+    <details>
+      <summary>Details</summary>
+      <p>Learns 2 full strokes (pull 0.85 s, return 1.47 s), with the flywheel already turning (drag factor 130). Reward = work on the chain − 10 × joint effort, minus penalties for not ending at the initial position and for the handle going into the trunk or legs.</p>
+      <pre id="rltext"></pre>
+    </details>
+  </section>
+
+  <section id="force" hidden>
+    <h2>Chain force</h2>
     <div id="plot"></div>
-  </section>
-  <section>
-    <h2>Highlighted joint</h2>
-    <label>Joint <select id="joint"></select></label>
+    <details id="info">
+      <summary>Details</summary>
+      <pre id="out">Loading MuJoCo...</pre>
+    </details>
   </section>
   </div>
   <div id="tests" hidden>
@@ -148,7 +179,7 @@ function points(L, q) {
   return { hand, foot };
 }
 
-const canvas = document.querySelector('canvas'), main = canvas.getContext('2d'), out = document.getElementById('out');
+const canvas = document.getElementById('live'), main = canvas.getContext('2d'), out = document.getElementById('out');
 const body = reference(SAMPLES).L;
 let shown = body;  // body with the simulated hip height
 
@@ -172,18 +203,22 @@ const FOOT = 0.104, TOES = 0.057;                  // m: ankle to toe joint, toe
 let feet = null;
 
 // ---- Manual pose: the feet stay on the footplate, so the knee angle also sets the seat and the hip
-const SLIDERS = { Knee: [47, 178, 47], Trunk: [60, 135, 60], Shoulder: [-60, 100, 79], Elbow: [60, 180, 161] };  // min, max, start
+const SLIDERS = { Knee: [47, 178, 47], Trunk: [60, 135, 60], Shoulder: [-44, 100, 79], Elbow: [60, 180, 161] };  // min, max, start
 const sliders = document.getElementById('sliders');
 for (const [name, [min, max, value]] of Object.entries(SLIDERS))
   sliders.insertAdjacentHTML('beforeend', `<label>${name}<input type="range" dir="${name === 'Knee' || name === 'Trunk' ? 'rtl' : 'ltr'}" id="m${name.split(' ')[0]}" min="${min}" max="${max}" value="${value}"><span></span></label>`);
 
-// Stroke: moves all pose sliders linearly from the initial position (0 %) to the final one (100 %)
-const STROKE = { Knee: [47, 178], Trunk: [60, 135], Shoulder: [79, -60], Elbow: [161, 60] };
+// Stroke: moves the pose sliders from the initial position (0 %) to the final one (100 %) in sequence: legs, then
+// trunk, then arms. Backwards (the return) the order is reversed. The overlaps are assumed
+const WINDOW_OF = { Knee: [0, 0.65], Trunk: [0.3, 0.8], Shoulder: [0.55, 1], Elbow: [0.55, 1] };  // part of the stroke
+const STROKE = { Knee: [47, 178], Trunk: [60, 135], Shoulder: [79, -44], Elbow: [161, 60] };  // finish: the hands stay in front of the body
 const stroke = document.getElementById('s');
 stroke.oninput = () => {
   stroke.nextElementSibling.textContent = `${stroke.value}%`;
-  for (const [name, [from, to]] of Object.entries(STROKE))
-    document.getElementById('m' + name).value = Math.round(from + (to - from) * stroke.value / 100);
+  for (const [name, [from, to]] of Object.entries(STROKE)) {
+    const [a, b] = WINDOW_OF[name], done = Math.min(1, Math.max(0, (stroke.value / 100 - a) / (b - a)));
+    document.getElementById('m' + name).value = Math.round(from + (to - from) * done);
+  }
 };
 
 // Toe joint on the footplate, placed from the model's ankle
@@ -223,11 +258,12 @@ function pose() {
 // hip) rests on the rail by contact. No equality constraints, no loops. The sliders set the joint motor targets
 const BODY_MASS = 75, SEAT_MASS = 1.5, HANDLE_MASS = 0.6;  // kg (assumed)
 const SEAT_R = 0.1;                                        // m: the rail surface is this far below the hip
-const CHAIN_K = 735;                                       // N/m: spring at the chain point, pull only (slider start)
-const RELEASE_K = 99;                                      // N/m: while the handle is stopped or the chain gets shorter
-const PULLING = 0.15;                                      // m/s: pulling when the handle lengthens the chain faster than this
-const FADE = 1;                                            // s: k eases from the slider value down to RELEASE_K (slider start)
-const MAX_RATE = 180 * Math.PI / 180;                   // rad/s: fastest change of a motor target
+// Flywheel (replaces the spring): the chain turns a sprocket through a one-way clutch; air drag slows it
+const INERTIA = 0.1001;                                    // kg m²: flywheel (Concept2 forum value)
+const SPROCKET_R = 0.00635 / (2 * Math.sin(Math.PI / 14));  // m: 14 teeth, 1/4 inch chain
+const DRAG_FACTOR = 130;                                   // 1e-6 N m s² (slider start)
+const CHAIN_K = 20000, CHAIN_C = 300;                      // N/m, N s/m: stiffness and damping of the taut chain (assumed)
+const MAX_RATE = 360 * Math.PI / 180;                   // rad/s: fastest change of a motor target
 const ANKLE_MAX = 24;                                      // degrees of dorsiflexion (matches the initial position)
 const HEEL_R = 0.03;                                       // m: heel contact ball at the ankle end of the foot
 // Joint torque limits, both sides together. Hip, knee, ankle: Anderson et al. (2007), young men, torque against
@@ -323,32 +359,41 @@ function makeSim(mujoco, L) {
   const goal = targets(pose());
   data.qpos.set(goal); data.ctrl.set(goal);
   mujoco.mj_forward(model, data);
-  let rest = 10;  // m: longer than this, the spring pulls (set below; 10 = slack while the body settles)
-  let pull = CHAIN_K, fade = FADE, u = 1;  // N/m while pulling (the slider), fade time (s), fade progress 0..1
+  let rest = 10;  // m: chain length with the handle at the start (set below; 10 = slack while the body settles)
+  // omega: flywheel speed (rad/s); taken: chain wound by the sprocket beyond the start (m); force: chain pull (N)
+  let omega = 0, taken = 0, force = 0, drag = DRAG_FACTOR * 1e-6;
   const command = [...goal];  // motor targets: they move to the slider pose no faster than MAX_RATE, as a limb does
-  let fixed = false, start = null;  // fixed: the spring keeps its stiffness (training); start: the settled pose
-  const sim = { L, model, data, work: 0, effort: 0,  // work on the chain (J), joint effort: time integral of (torque / 100 Nm)²
-    set fixed(on) { fixed = on; },
-    reset() {  // back to the settled initial pose
+  let start = null;           // the state reset() returns to
+  const sim = { L, model, data, work: 0, effort: 0, dissipated: 0,  // J at the handle; (torque / 100 Nm)² s; J lost to drag and chain damping
+    snapshot() { start = { qpos: Array.from(data.qpos), qvel: Array.from(data.qvel), command: [...command], omega, taken }; },
+    reset() {
       mujoco.mj_resetData(model, data);
-      data.qpos.set(start); data.ctrl.set(goal);
-      command.splice(0, 6, ...goal); u = fixed ? 0 : 1; this.work = 0; this.effort = 0;
-      model.tendon_stiffness[0] = pull;
+      data.qpos.set(start.qpos); data.qvel.set(start.qvel); data.ctrl.set(start.command);
+      command.splice(0, 6, ...start.command); omega = start.omega; taken = start.taken; force = 0;
+      this.work = 0; this.effort = 0; this.dissipated = 0;
+      model.tendon_lengthspring[1] = rest + 10;
       mujoco.mj_forward(model, data);
     },
-    get force() { return model.tendon_stiffness[0] * Math.max(0, data.ten_length[0] - rest); },
-    set stiffness(k) { pull = k; },
-    set fade(seconds) { fade = seconds; },
+    get force() { return force; },
+    get omega() { return omega; },
+    get travel() { return data.ten_length[0] - rest; },  // m: handle travel from the start
+    set dragFactor(df) { drag = df * 1e-6; },
     run(goal, seconds) {  // set the motor targets and simulate
       const h = 0.002;
       for (let k = 0; k < Math.round(seconds / h); k++) {
         goal.forEach((g, i) => command[i] += clamp(turn(g - command[i]), -MAX_RATE * h, MAX_RATE * h));
         data.ctrl.set(command);
         torqueLimits(data.qpos, data.qvel).forEach(([down, up], i) => { model.actuator_forcerange[2 * i] = down; model.actuator_forcerange[2 * i + 1] = up; });
-        u = data.ten_velocity[0] > PULLING ? 0 : Math.min(1, u + h / fade);  // fade 0: h / 0 = Infinity, so u = 1
-        model.tendon_stiffness[0] = fixed ? pull : pull + (RELEASE_K - pull) * u * u * (3 - 2 * u);  // smoothstep
+        // The chain is taut while the handle is ahead of what the sprocket has wound; the excess stretches it
+        const out = data.ten_length[0] - rest, v = data.ten_velocity[0];
+        const stretch = out - taken, slip = v - SPROCKET_R * omega;
+        force = stretch > 0 ? Math.max(0, CHAIN_K * stretch + CHAIN_C * slip) : 0;
+        model.tendon_lengthspring[1] = force > 0 ? data.ten_length[0] - force / CHAIN_K : data.ten_length[0] + 10;
         mujoco.mj_step(model, data);
-        this.work += this.force * data.ten_velocity[0] * h;
+        this.work += force * v * h;
+        this.dissipated += (drag * omega ** 3 + (force > 0 ? CHAIN_C * slip * slip : 0)) * h;
+        omega += h * (force * SPROCKET_R - drag * omega * omega) / INERTIA;
+        taken = Math.max(0, Math.min(taken + h * SPROCKET_R * omega, out));  // one-way clutch; free rewind
         for (let i = 0; i < 6; i++) this.effort += (data.actuator_force[i] / 100) ** 2 * h;
       }
     },
@@ -356,8 +401,9 @@ function makeSim(mujoco, L) {
   sim.run(goal, 2);  // settle under gravity, then take this length as zero force
   mujoco.mj_forward(model, data);
   rest = data.ten_length[0];
-  model.tendon_lengthspring[1] = rest;
-  start = Array.from(data.qpos);
+  model.tendon_lengthspring[1] = rest + 10;
+  omega = 0; taken = 0;
+  sim.snapshot();
   return sim;
 }
 
@@ -425,13 +471,15 @@ function draw(q, L, ctx = main, layer = '') {
   ctx.fillText(`${name} ${JOINTS[name][0](q).toFixed(0)}°`, 24, 44);
 }
 
-// ---- Reinforcement learning: one pull from the initial position, trained here with the Cross-Entropy Method.
-// Policy: a_j = clamp(t / DRIVE + w_j · obs, 0, 1) for ankle, knee, hip, shoulder, elbow; a_j places that joint's
-// target between the initial (0) and final (1) position. All weights zero = the linear Stroke
-const DRIVE = 0.85, EPISODE = 1.0, CONTROL = 0.02;  // s
+// ---- Reinforcement learning: repeated full strokes (pull and return), trained here with the Cross-Entropy Method.
+// Policy: a_j = clamp(linear(t) + w_j · obs, 0, 1) for ankle, knee, hip, arm (shoulder and elbow together); a_j places that joint's
+// target between the initial (0) and final (1) position. All weights zero = the base Stroke
+const DRIVE = 0.85, RECOVERY = 1.47, STROKES = 2, CONTROL = 0.02;  // s
+const CYCLE = DRIVE + RECOVERY, EPISODE = STROKES * CYCLE;
+const RETURN_COST = 100;                            // J of reward lost per rad² of joint error when the episode ends
 const EFFORT_COST = 10;                             // J of reward lost per unit of effort
-const ACTED = [1, 2, 3, 4, 5], INPUTS = 16, WEIGHTS = ACTED.length * INPUTS;
-const POPULATION = 32, ELITE = 8, ITERATIONS = 30;
+const ACTED = [1, 2, 3, 4], INPUTS = 18, WEIGHTS = ACTED.length * INPUTS;
+const POPULATION = 32, ELITE = 8, ITERATIONS = 30;  // about a minute
 
 // Motor targets at each 1 % of the Stroke
 function strokeTable() {
@@ -445,7 +493,9 @@ function strokeTable() {
 
 function makeEnv() {
   const table = strokeTable(), sim = simAt(0);
-  sim.fixed = true;
+  for (let n = 0; n < 3; n++) for (const [a, b, T] of [[0, 100, DRIVE], [100, 0, RECOVERY]])
+    for (let i = 1, m = Math.round(T / CONTROL); i <= m; i++) sim.run(table[Math.round(a + (b - a) * i / m)], CONTROL);
+  sim.snapshot();
   return { sim, table };
 }
 
@@ -459,25 +509,43 @@ function simAt(v) {
   return sim;
 }
 
+// How deep the handle is inside the trunk or the legs (m). In this side view the arms may overlap the body, because
+// they are beside it; the handle spans the body's width, so it cannot. Half depths of the parts are assumed
+const HALF_DEPTH = { trunk: 0.125, thigh: 0.08, shin: 0.055 }, GRIP_R = 0.0165;  // m
+const BODY_COST = 1e5;                              // J of reward lost per metre of depth and per second
+function handleInBody(sim) {
+  const { q, L } = state(sim), h = points(L, q).hand, x = sim.data.xpos;
+  const at = i => [x[3 * i], x[3 * i + 2]];  // body origins: 3 shank (ankle), 4 thigh (knee), 5 trunk (hip)
+  const hip = at(5), shoulder = [hip[0] + L.trunk * Math.cos(q[1]), hip[1] + L.trunk * Math.sin(q[1])];
+  const depth = (a, b, r) => { const d = [b[0] - a[0], b[1] - a[1]], u = clamp(((h[0] - a[0]) * d[0] + (h[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]), 0, 1);
+    return r + GRIP_R - Math.hypot(h[0] - a[0] - u * d[0], h[1] - a[1] - u * d[1]); };
+  return Math.max(0, depth(hip, shoulder, HALF_DEPTH.trunk), depth(at(4), hip, HALF_DEPTH.thigh), depth(at(3), at(4), HALF_DEPTH.shin));
+}
+
 // One control step: observe, act, simulate CONTROL seconds
 function act(env, weights, t) {
   const { sim, table } = env, q = sim.data.qpos, v = sim.data.qvel;
-  const obs = [1, t / EPISODE, sim.force / 1000, sim.data.ten_velocity[0]];
+  const phase = (t + 1e-9) % CYCLE, angle = 2 * Math.PI * phase / CYCLE;
+  const linear = phase < DRIVE ? phase / DRIVE : 1 - (phase - DRIVE) / RECOVERY;  // the base Stroke at this time
+  const obs = [1, Math.sin(angle), Math.cos(angle), sim.force / 1000, sim.data.ten_velocity[0], sim.omega / 100];
   for (let i = 0; i < 6; i++) obs.push(turn(q[i] - table[0][i]), v[i] / 5);
   const goal = [...table[0]];
   ACTED.forEach((j, n) => {
-    let a = t / DRIVE;
+    let a = linear;
     for (let i = 0; i < INPUTS; i++) a += weights[n * INPUTS + i] * obs[i];
     goal[j] = table[Math.round(clamp(a, 0, 1) * 100)][j];
+    if (j === 4) goal[5] = table[Math.round(clamp(a, 0, 1) * 100)][5];  // one arm movement: the hands stay in front of the body
   });
   sim.run(goal, CONTROL);
+  env.inside += handleInBody(sim) * CONTROL;
 }
 
 function episode(env, weights) {
-  env.sim.reset();
+  env.sim.reset(); env.inside = 0;
   for (let k = 0; k < Math.round(EPISODE / CONTROL); k++) act(env, weights, k * CONTROL);
   const { work, effort } = env.sim;
-  return { work, effort, reward: work - EFFORT_COST * effort };
+  const miss = [...ACTED, 5].reduce((sum, j) => sum + turn(env.sim.data.qpos[j] - env.table[0][j]) ** 2, 0);
+  return { work, effort, inside: env.inside, reward: work - EFFORT_COST * effort - RETURN_COST * miss - BODY_COST * env.inside };
 }
 
 // Cross-Entropy Method: sample policies, keep the best ones, move the sampling distribution to them
@@ -532,12 +600,9 @@ function frame(now) {
     shown = L; draw(q, L);
     if (replay.t < EPISODE - 1e-9) drawPlot(dt, replay.env.sim.force);
   } else if (document.getElementById('tests').hidden) {  // paused while the tests are open
-    const k = document.getElementById('k');
-    k.nextElementSibling.textContent = `${k.value} N/m`;
-    sim.stiffness = +k.value;
-    const f = document.getElementById('f');
-    f.nextElementSibling.textContent = `${f.value} s`;
-    sim.fade = +f.value;
+    const df = document.getElementById('df');
+    df.nextElementSibling.textContent = df.value;
+    sim.dragFactor = +df.value;
     sim.run(targets(pose()), dt);
     const { q, L } = state(sim);
     shown = L;
@@ -550,13 +615,19 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+// Weights already trained with the Train button (30 iterations), so the comparison is ready when the page opens
+const TRAINED = [0.08616137645244971,-0.018084412756543662,-0.011723581614139519,0.09074087371670347,-0.07854811601957495,-0.0400307678720834,0.051808843626516554,0.03082038912304992,-0.12838415622282404,-0.10481456119541266,-0.07030871895721014,-0.053419624973715156,0.06429029476081079,0.03540529595842402,0.08893976025169911,0.09115323413022326,0.05297050877972646,0.004047460595658255,-0.05809435475084147,0.0852526814012428,-0.03780733648570429,-0.030205654201472157,0.14317301378497332,0.0043904252037304525,-0.015524713352985484,-0.009117490435343083,0.03006808249884355,0.3583936826464781,0.002648476327729538,-0.049689412931289506,0.042634717090339586,0.048050954233735725,-0.05189049190684772,0.042567141611127596,0.041459909193003734,0.0486593954554773,-0.1703231275968076,0.024689041703139736,-0.11966602957722527,0.09859084703058872,-0.007702916069269591,0.14989057253350108,0.008488969164130758,-0.1272198088894123,0.10998008197614706,-0.0017271970912662825,-0.0901106377517156,-0.0951047567244566,-0.05709321377908812,0.263661421368908,0.05106315579991201,-0.10870582759637343,0.12697865374600495,0.031032165512334627,-0.11085300804844657,-0.05146316439653761,0.0169550265270113,0.04354234753258947,0.048652719358400855,-0.05291114416573314,0.09812993845120216,0.14069666637197348,0.021310421053285858,0.07402294349749475,-0.1402331090413887,0.0076164296502255705,-0.08594661148726232,0.0242311988371722,-0.09110574771446399,0.02065415255430714,0.035276501354894935,-0.031677958085962535];
+
 // Training panel: Train runs one CEM iteration per screen update; Replay shows the best pull
 const trainButton = document.getElementById('train'), replayButton = document.getElementById('replay'), rlText = document.getElementById('rltext');
 let learned = null;
-const line = (name, r) => `${name}: work ${r.work.toFixed(0)} J, effort ${r.effort.toFixed(1)}, reward ${r.reward.toFixed(0)}`;
-const report = () => rlText.textContent = `Iteration ${learned.run.iteration}/${ITERATIONS}\n${line('Linear Stroke', learned.run.linear)}\n${line('Best policy', learned.run.best)}`;
+const line = (name, r) => `${name}: work ${(r.work / STROKES).toFixed(0)} J per stroke, effort ${(r.effort / STROKES).toFixed(1)}, reward ${r.reward.toFixed(0)}`;
+const report = () => {
+  rlText.textContent = `Iteration ${learned.run.iteration}/${ITERATIONS}\n${line('Base Stroke', learned.run.linear)}\n${line('Best policy', learned.run.best)}`;
+  document.getElementById('progress').textContent = learned.run.iteration < ITERATIONS ? `Learning: ${learned.run.iteration} of ${ITERATIONS}` : 'Done. See Results.';
+};
 trainButton.onclick = async () => {
-  trainButton.disabled = replayButton.disabled = true; replay = null; closeComparison();
+  trainButton.disabled = replayButton.disabled = true; replay = null;
   if (learned) learned.env.sim.free();
   const env = makeEnv();
   learned = { env, run: trainer(env) };
@@ -565,7 +636,10 @@ trainButton.onclick = async () => {
     await new Promise(done => setTimeout(done, 20));
     learned.run.step(); report();
   }
-  trainButton.disabled = replayButton.disabled = compareButton.disabled = false;
+  trainButton.disabled = replayButton.disabled = false;
+  compare();
+  comparison.playing = false;
+  showComparison();
 };
 replayButton.onclick = () => {
   learned.env.sim.reset();
@@ -573,19 +647,41 @@ replayButton.onclick = () => {
 };
 for (const id of ['stroke', 'sliders', 'spring']) document.getElementById(id).addEventListener('input', () => replay = null);
 
-// ---- Comparison view: the linear Stroke (gray) and the trained pull (color) on top of each other, same clock
-const compareButton = document.getElementById('compare'), compareView = document.getElementById('cmp');
-const playButton = document.getElementById('play'), againButton = document.getElementById('again');
-const cmpCtx = compareView.querySelector('canvas').getContext('2d');
+// ---- Comparison view: the base Stroke (gray) and the trained pull (color) on top of each other, same clock
+const playButton = document.getElementById('play'), timeSlider = document.getElementById('time');
+const cmpCtx = document.getElementById('cmpcanvas').getContext('2d');
 let comparison = null;  // { a, b: recorded frames, t (s), playing }
 
 // Simulate one pull and keep a frame every CONTROL seconds
 function record(env, weights) {
   env.sim.reset();
-  const grab = () => ({ ...state(env.sim), force: env.sim.force });
+  const grab = () => ({ ...state(env.sim), force: env.sim.force, travel: env.sim.travel });
   const frames = [grab()];
   for (let k = 0; k < Math.round(EPISODE / CONTROL); k++) { act(env, weights, k * CONTROL); frames.push(grab()); }
   return { frames, work: env.sim.work, effort: env.sim.effort, peak: Math.max(...frames.map(f => f.force)) };
+}
+
+// Measured: Černe et al. 2013, Fig. 2, rower E5 at 26 strokes/min, traced: [handle travel from the catch (m), force (N)]
+const MEASURED = [[0.02, 13], [0.07, 97], [0.10, 162], [0.13, 265], [0.20, 424], [0.23, 545], [0.29, 660], [0.36, 788], [0.41, 853], [0.47, 918],
+  [0.55, 974], [0.63, 1025], [0.69, 1027], [0.74, 1002], [0.79, 946], [0.85, 866], [0.91, 769], [0.95, 700], [1.04, 545], [1.12, 396],
+  [1.17, 321], [1.23, 190], [1.29, 88], [1.33, 22]];
+const measuredWork = MEASURED.reduce((w, p, i) => i ? w + (p[1] + MEASURED[i - 1][1]) / 2 * (p[0] - MEASURED[i - 1][0]) : 0, 0);
+
+function forceByPosition(a, b, i) {
+  const hi = Math.ceil(Math.max(a.peak, b.peak, 1030) / 250) * 250;
+  const x = s => 52 + s / 1.6 * 416, y = v => 186 - v / hi * 170;
+  let svg = '<svg viewBox="0 0 480 220">';
+  for (let n = 0; n <= 4; n++) svg += `<line x1="52" x2="468" y1="${y(hi * n / 4)}" y2="${y(hi * n / 4)}" stroke="#fff" opacity=".15"/><text x="46" y="${y(hi * n / 4) + 4}" text-anchor="end" opacity=".7">${Math.round(hi * n / 4)} N</text>`;
+  for (let n = 0; n <= 4; n++) svg += `<text x="${x(n * 0.4)}" y="202" text-anchor="middle" opacity=".7">${(n * 0.4).toFixed(1)}</text>`;
+  svg += '<text x="260" y="218" text-anchor="middle" opacity=".7">handle travel (m)</text>';
+  const path = (points, color, dash = '') => svg += `<path d="M${points.map(([s, f]) => `${x(Math.max(0, s)).toFixed(1)} ${y(f).toFixed(1)}`).join('L')}" fill="none" stroke="${color}" stroke-width="2.5" stroke-dasharray="${dash}"/>`;
+  path(MEASURED, '#fc8181', '6 4');
+  const first = Math.round((STROKES - 1) * CYCLE / CONTROL);  // pull of the last stroke, up to the longest travel
+  const pull = run => { const part = run.frames.slice(first); const end = part.reduce((m, f, k) => f.travel > part[m].travel ? k : m, 0); return part.slice(0, end + 1).map(f => [f.travel, f.force]); };
+  path(pull(a), '#8b93a1');
+  path(pull(b), '#3987e5');
+  svg += `<circle cx="${x(Math.max(0, b.frames[i].travel))}" cy="${y(b.frames[i].force)}" r="4" fill="#fff"/>`;
+  document.getElementById('cmpshape').innerHTML = svg + '</svg>';
 }
 
 function showComparison() {
@@ -603,7 +699,10 @@ function showComparison() {
   svg += `<line x1="${x(t)}" x2="${x(t)}" y1="16" y2="186" stroke="#fff" opacity=".5"/>`;
   document.getElementById('cmpplot').innerHTML = svg + '</svg>';
   document.getElementById('cmptime').textContent = `${t.toFixed(2)} s`;
-  playButton.textContent = comparison.playing ? 'Pause' : 'Play';
+  forceByPosition(a, b, i);
+  playButton.textContent = comparison.playing ? '❚❚' : '▶';
+  playButton.setAttribute('aria-label', comparison.playing ? 'Pause' : 'Play');
+  timeSlider.max = EPISODE; timeSlider.value = t;
 }
 
 function playComparison(dt) {
@@ -613,23 +712,49 @@ function playComparison(dt) {
   showComparison();
 }
 
-const closeComparison = () => { comparison = null; compareView.hidden = true; compareButton.disabled = true; };
-compareButton.onclick = () => {
+function compare() {
   replay = null;
   comparison = { a: record(learned.env, new Array(WEIGHTS).fill(0)), b: record(learned.env, learned.run.best.weights), t: 0, playing: true };
-  const row = (name, r) => `<tr><td>${name}</td><td>${r.peak.toFixed(0)} N</td><td>${r.work.toFixed(0)} J</td><td>${r.effort.toFixed(1)}</td></tr>`;
-  document.getElementById('cmptable').innerHTML = '<tr><th></th><th>Peak force</th><th>Work</th><th>Effort</th></tr>' +
-    row('Linear Stroke (gray)', comparison.a) + row('Trained pull (color)', comparison.b);
-  compareView.hidden = false;
+  const row = (name, r) => `<tr><td>${name}</td><td>${r.peak.toFixed(0)} N</td><td>${(r.work / STROKES).toFixed(0)} J</td><td>${(r.effort / STROKES).toFixed(1)}</td></tr>`;
+  document.getElementById('cmptable').innerHTML = '<tr><th></th><th>Peak force</th><th>Work / stroke</th><th>Effort / stroke</th></tr>' +
+    row('Before', comparison.a) + row('After', comparison.b) +
+    `<tr><td>Real rower</td><td>${Math.max(...MEASURED.map(p => p[1]))} N</td><td>${measuredWork.toFixed(0)} J</td><td>–</td></tr>`;
+  const big = (name, value, before, real, unit) => `<div>${name}<b>${value} ${unit}</b><small>before ${before} · real ${real}</small></div>`;
+  const work = r => (r.work / STROKES).toFixed(0), { a, b } = comparison;
+  document.getElementById('big').innerHTML = big('Work per stroke', work(b), work(a), measuredWork.toFixed(0), 'J') +
+    big('Peak force', b.peak.toFixed(0), a.peak.toFixed(0), Math.max(...MEASURED.map(p => p[1])), 'N');
   showComparison();
-  compareView.scrollIntoView({ behavior: 'smooth' });
-};
+}
 playButton.onclick = () => {
   if (comparison.t >= EPISODE) comparison.t = 0;
   comparison.playing = !comparison.playing;
   showComparison();
 };
-againButton.onclick = () => { comparison.t = 0; comparison.playing = true; showComparison(); };
+timeSlider.oninput = () => { if (!comparison) return; comparison.t = +timeSlider.value; comparison.playing = false; showComparison(); };
+
+// Tabs: Results (comparison), Move (sliders), Learn (training)
+function showView(view) {
+  for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-pressed', b.dataset.view === view);
+  const results = view === 'results';
+  document.getElementById('cmpcanvas').hidden = document.getElementById('cmp').hidden = !results;
+  document.getElementById('live').hidden = document.getElementById('force').hidden = results;
+  document.getElementById('controls').hidden = view !== 'move';
+  document.getElementById('rl').hidden = view !== 'learn';
+  if (view !== 'learn') replay = null;
+  if (!results && comparison) { comparison.playing = false; showComparison(); }
+}
+for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => showView(b.dataset.view);
+
+// The embedded trained model, shown paused in the comparison view
+function showTrained() {
+  const env = makeEnv();
+  learned = { env, run: { iteration: ITERATIONS, linear: episode(env, new Array(WEIGHTS).fill(0)), best: { ...episode(env, TRAINED), weights: TRAINED } } };
+  report();
+  replayButton.disabled = false;
+  compare();
+  comparison.playing = false;
+  showComparison();
+}
 
 // ---- Unit tests: run in the browser
 const check = (ok, message) => { if (!ok) throw new Error(message); };
@@ -695,19 +820,17 @@ function unitTests() {
     near(velocityFactor(c, c[3], 1), 0.75, 1e-9, 'factor at C4'); near(velocityFactor(c, c[4], 1), 0.5, 1e-9, 'factor at C5');
     near(legTorque(c, c[2], [0, 1.8], 0, 1), 2 * 0.163 * WEIGHT_HEIGHT, 1e-9, 'knee extension peak (Nm)');
   });
-  test('Chain spring: k = slider while pulling, 99 N/m after the handle stops, without flipping back', () => {
-    const s = makeSim(mujoco, body), back = targets(pose());
-    back[3] += 30 / deg;  // hip opens 30°
+  test('Flywheel: it spins up on the pull, coasts down on the return, and the energy balances', () => {
+    const s = makeSim(mujoco, body), env = strokeTable();
     try {
-      near(s.force, 0, 1, 'force at the start (N)');
-      let most = 0;
-      for (let i = 0; i < 200; i++) { s.run(back, 0.002); most = Math.max(most, s.model.tendon_stiffness[0]); }
-      near(most, CHAIN_K, 0, 'k while pulling (N/m)');
-      s.run(back, FADE + 2);
-      let top = 0;
-      for (let i = 0; i < 1000; i++) { s.run(back, 0.002); top = Math.max(top, s.model.tendon_stiffness[0]); }
-      near(top, RELEASE_K, 0, 'largest k while stopped (N/m)');
-      check(s.force > 5, `force held: ${s.force.toFixed(0)} N`);
+      near(s.force, 0, 1e-9, 'force at the start (N)');
+      for (let i = 1; i <= 43; i++) s.run(env[Math.round(i / 43 * 100)], 0.02);
+      const top = s.omega, stored = 0.5 * INERTIA * top ** 2;
+      check(top > 50, `flywheel speed: ${top.toFixed(0)} rad/s`);
+      near(stored + s.dissipated, s.work, 0.08 * s.work, 'kinetic energy + losses vs work (J)');
+      for (let i = 1; i <= 73; i++) s.run(env[Math.round((1 - i / 73) * 100)], 0.02);
+      check(s.omega < top && s.omega > 0.3 * top, `speed after the return: ${s.omega.toFixed(0)} of ${top.toFixed(0)} rad/s`);
+      near(s.force, 0, 1, 'force after the return (N)');
     } finally { s.free(); pose(); }
   });
   test('Repeated strokes: drive 0.85 s, recovery 1.47 s, the joints return to the initial position', () => {
@@ -721,18 +844,33 @@ function unitTests() {
       first.forEach((g, i) => near(turn(s.data.qpos[i] - g) * deg, 0, 3, `joint ${i + 1} error (°)`));
     } finally { s.free(); stroke.value = was; stroke.nextElementSibling.textContent = `${was}%`; inputs.forEach((i, k) => i.value = before[k]); pose(); }
   });
-  test('Learning: zero weights give the linear Stroke; training never lowers the best reward', () => {
+  test('Learning: zero weights give the base Stroke; training never lowers the best reward', () => {
     const env = makeEnv();
     try {
       const run = trainer(env);
       near(episode(env, new Array(WEIGHTS).fill(0)).reward, run.linear.reward, 1e-6, 'repeatable reward');
-      check(run.linear.work > 100, `work of the linear Stroke: ${run.linear.work.toFixed(0)} J`);
+      check(run.linear.work > 100, `work of the base Stroke: ${run.linear.work.toFixed(0)} J`);
       run.step(); run.step();
       check(run.best.reward >= run.linear.reward, 'best reward fell');
+      near(run.linear.inside, 0, 0, 'handle inside the body, base Stroke (m s)');
+      check(run.best.inside < 0.001, `handle inside the body, best strokes: ${run.best.inside.toFixed(4)} m s`);
       const linear = record(env, new Array(WEIGHTS).fill(0));
       near(linear.frames.length, Math.round(EPISODE / CONTROL) + 1, 0, 'recorded frames');
       near(linear.work, run.linear.work, 1e-6, 'comparison work (J)');
     } finally { env.sim.free(); }
+  });
+  test('The hands stay in front of the body during the whole stroke, pull and return', () => {
+    const table = strokeTable(), s = makeSim(mujoco, body);
+    try {
+      let least = 1;
+      for (const [a, b, T] of [[0, 100, 0.85], [100, 0, 1.47]])
+        for (let i = 1, n = Math.round(T / 0.02); i <= n; i++) {
+          s.run(table[Math.round(a + (b - a) * i / n)], 0.02);
+          const { q, L } = state(s), h = points(L, q).hand;
+          least = Math.min(least, (h[0] - q[0]) * Math.sin(q[1]) - (h[1] - L.hipY) * Math.cos(q[1]));  // distance in front of the trunk line
+        }
+      check(least > 0.125, `hands only ${(least * 100).toFixed(1)} cm in front of the trunk line`);  // half the abdominal depth
+    } finally { s.free(); pose(); }
   });
   return tests;
 }
@@ -770,6 +908,7 @@ try {
   mujoco = await loadMujoco();
   sim = makeSim(mujoco, body);
   runButton.disabled = false; trainButton.disabled = false; summary.textContent = 'Ready.';
+  showTrained();
   requestAnimationFrame(frame);
 } catch (err) {
   console.error(err);
